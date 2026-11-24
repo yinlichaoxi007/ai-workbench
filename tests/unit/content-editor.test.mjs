@@ -52,9 +52,15 @@ function makeRepo(t) {
   };
 }
 
-test('内容清单列出规则、索引与内置技能', (t) => {
+test('内容清单列出入口模板、规则、索引与内置技能', (t) => {
   const { repo } = makeRepo(t);
-  const { rules, skills } = listContent(repo);
+  const { rules, skills, templates } = listContent(repo);
+
+  const essentials = templates.find((item) => item.name === 'entry-essentials');
+  assert.equal(essentials.file, 'content/templates/entry-essentials.md');
+  assert.match(essentials.title, /必须遵守/);
+  assert.equal(essentials.fileHash, sha256(fs.readFileSync(path.join(repo, essentials.file))));
+  assert.equal(templates.length, 5);
 
   const index = rules.find((rule) => rule.name === '00-index');
   assert.equal(index.isIndex, true);
@@ -209,7 +215,11 @@ test('内容未变化时返回 unchanged，不写文件', (t) => {
 test('非法类型、名称与空内容被拒绝', (t) => {
   const { repo, ctx } = makeRepo(t);
 
-  assert.throws(() => readContent(repo, { kind: 'template', name: 'x' }), /rule 或 skill/);
+  assert.throws(() => readContent(repo, { kind: 'other', name: 'x' }), /rule、skill 或 template/);
+  assert.throws(
+    () => readContent(repo, { kind: 'template', name: '../entry-essentials' }),
+    /入口模板名称/
+  );
   assert.throws(
     () => readContent(repo, { kind: 'rule', name: '../01-communication' }),
     /规则名称/
@@ -219,6 +229,59 @@ test('非法类型、名称与空内容被拒绝', (t) => {
     () => saveContent(ctx, { kind: 'rule', name: '01-communication', content: '  ' }),
     /不能为空/
   );
+});
+
+test('入口模板可读、可预演、可写入并重建构建', (t) => {
+  const { repo, ctx } = makeRepo(t);
+  const filePath = path.join(repo, 'content', 'templates', 'entry-essentials.md');
+  const current = readContent(repo, { kind: 'template', name: 'entry-essentials' });
+
+  assert.equal(current.file, 'content/templates/entry-essentials.md');
+  assert.match(current.content, /## 必须遵守/);
+  assert.equal(current.fileHash, sha256(fs.readFileSync(filePath)));
+
+  const next = `${current.content.trimEnd()}\n- 新增强制条款。\n`;
+  const preview = saveContent(ctx, { kind: 'template', name: 'entry-essentials', content: next });
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.canApply, true);
+  assert.deepEqual(fs.readFileSync(filePath), fs.readFileSync(filePath));
+
+  const applied = saveContent(ctx, {
+    kind: 'template',
+    name: 'entry-essentials',
+    content: next,
+    apply: true,
+    expectedFileHash: current.fileHash
+  });
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.build.rebuilt, true);
+  assert.equal(fs.readFileSync(filePath, 'utf8'), next);
+  assert.equal(checkBuild(repo, { hostname: 'test-host' }).current, true);
+
+  const built = fs.readFileSync(path.join(repo, 'dist', 'ENTRY.md'), 'utf8');
+  assert.match(built, /新增强制条款/);
+});
+
+test('入口模板占位符非法或必须遵守为空时拒绝保存', (t) => {
+  const { repo, ctx } = makeRepo(t);
+  const current = readContent(repo, { kind: 'template', name: 'entry-essentials' });
+
+  const badPlaceholder = saveContent(ctx, {
+    kind: 'template',
+    name: 'entry-essentials',
+    content: `${current.content}\n\n{{notAKey}}\n`
+  });
+  assert.equal(badPlaceholder.status, 'blocked');
+  assert.equal(badPlaceholder.canApply, false);
+  assert.ok(badPlaceholder.lint.errors.some((issue) => /占位符/.test(issue.message)));
+
+  const emptySection = saveContent(ctx, {
+    kind: 'template',
+    name: 'entry-essentials',
+    content: '## 必须遵守\n\n（暂无条款）\n'
+  });
+  assert.equal(emptySection.status, 'blocked');
+  assert.ok(emptySection.lint.errors.some((issue) => /列表项/.test(issue.message)));
 });
 
 test('构建失败时恢复原文件', (t) => {

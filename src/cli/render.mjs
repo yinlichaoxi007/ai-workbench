@@ -117,7 +117,9 @@ export function renderContent(result) {
   if (result.subcommand === 'lint') {
     const lines = [
       '内容校验',
-      `  规则：${result.rules.length} 条；技能：${result.skills.length} 个`
+      `  入口模板：${(result.templates ?? []).length} 个；规则：${result.rules.length} 条；技能：${
+        result.skills.length
+      } 个`
     ];
 
     for (const error of result.errors) {
@@ -134,9 +136,14 @@ export function renderContent(result) {
   if (result.subcommand === 'list') {
     const lines = [
       '内容清单',
-      `  规则：${result.rules.length} 条；技能：${result.skills.length} 个`,
+      `  入口模板：${(result.templates ?? []).length} 个；规则：${result.rules.length} 条；技能：${
+        result.skills.length
+      } 个`,
       ''
     ];
+    for (const template of result.templates ?? []) {
+      lines.push(`  [入口模板] ${template.file} - ${template.title}`);
+    }
     for (const rule of result.rules) {
       const marks = [
         rule.isIndex ? '索引' : null,

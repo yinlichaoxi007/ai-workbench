@@ -25,7 +25,7 @@ export async function run(ctx, params = {}) {
       return { subcommand: 'list', ...listContent(ctx.repoRoot) };
     case 'read':
       if (!target || !name) {
-        throw new Error('用法：aiwb content read <rule|skill> <名称>');
+        throw new Error('用法：aiwb content read <rule|skill|template> <名称>');
       }
       return {
         subcommand: 'read',
@@ -34,7 +34,7 @@ export async function run(ctx, params = {}) {
     case 'save':
       if (!target || !name) {
         throw new Error(
-          '用法：aiwb content save <rule|skill> <名称> --content-file <路径> [--apply] [--expected-hash <哈希>]'
+          '用法：aiwb content save <rule|skill|template> <名称> --content-file <路径> [--apply] [--expected-hash <哈希>]'
         );
       }
       return saveContent(ctx, {

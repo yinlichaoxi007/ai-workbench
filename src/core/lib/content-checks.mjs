@@ -10,12 +10,35 @@ const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_REFERENCE_PATTERN = /`(\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md)`/g;
 const ABSOLUTE_PATH_PATTERN = /(?:^|[^A-Za-z0-9_])[A-Za-z]:[\\/]/;
+const PLACEHOLDER_PATTERN = /\{\{([a-zA-Z0-9_]+)\}\}/g;
+/** 入口模板允许使用的占位符；与 entry-builder.mjs 的 values 及项目挂载的 entryPath 对齐。 */
+const ALLOWED_PLACEHOLDERS = new Set([
+  'repoPath',
+  'machine',
+  'generatedAt',
+  'contentHash',
+  'rulesIndexPath',
+  'machinePath',
+  'skillsDir',
+  'projectRoot',
+  'globalWorkbench',
+  'referenceDirs',
+  'skillsList',
+  'entryPath'
+]);
+const TEMPLATE_NAMES = new Set([
+  'entry-header',
+  'entry-essentials',
+  'entry-index',
+  'codebuddy-frontmatter',
+  'project-block'
+]);
 
 /**
- * 校验 content/rules 与 content/skills 的结构和一致性。
+ * 校验 content/rules、content/skills 与 content/templates 的结构和一致性。
  * @param {string} repoRoot 仓库根目录
  * @param {{overrides?: Record<string, string>}} [options] 用仓库相对路径覆盖待校验的正文
- * @returns {{ok: boolean, errors: Array<object>, warnings: Array<object>, rules: Array<object>, skills: Array<object>}} 校验结果
+ * @returns {{ok: boolean, errors: Array<object>, warnings: Array<object>, rules: Array<object>, skills: Array<object>, templates: Array<object>}} 校验结果
  */
 export function lintContent(repoRoot, options = {}) {
   const errors = [];
@@ -23,8 +46,49 @@ export function lintContent(repoRoot, options = {}) {
   const overrides = options.overrides ?? {};
   const rules = lintRules(repoRoot, errors, warnings, overrides);
   const skills = lintSkills(repoRoot, errors, warnings, overrides);
+  const templates = lintTemplates(repoRoot, errors, warnings, overrides);
 
-  return { ok: errors.length === 0, errors, warnings, rules, skills };
+  return { ok: errors.length === 0, errors, warnings, rules, skills, templates };
+}
+
+function lintTemplates(repoRoot, errors, warnings, overrides) {
+  const templatesDir = path.join(repoRoot, 'content', 'templates');
+  if (!fs.existsSync(templatesDir)) return [];
+
+  const templates = [];
+  for (const name of TEMPLATE_NAMES) {
+    const filePath = path.join(templatesDir, `${name}.md`);
+    if (!fs.existsSync(filePath) && !Object.hasOwn(overrides, toPosixPath(path.relative(repoRoot, filePath)))) {
+      continue;
+    }
+    const text = readText(repoRoot, filePath, overrides);
+    const relFile = toPosixPath(path.relative(repoRoot, filePath));
+
+    if (ABSOLUTE_PATH_PATTERN.test(text)) {
+      errors.push(issue('templates', filePath, '入口模板不应包含本机盘符绝对路径'));
+    }
+    for (const match of text.matchAll(PLACEHOLDER_PATTERN)) {
+      if (!ALLOWED_PLACEHOLDERS.has(match[1])) {
+        errors.push(issue('templates', filePath, `占位符 {{${match[1]}}} 不受支持，构建时会残留`));
+      }
+    }
+    if (name === 'entry-essentials') {
+      const section = /^##\s+必须遵守\s*$/m.exec(text);
+      if (!section) {
+        errors.push(issue('templates', filePath, '入口模板必须包含“## 必须遵守”小节'));
+      } else {
+        const rest = text.slice(section.index + section[0].length);
+        const nextHeading = /^##\s/m.exec(rest);
+        const body = nextHeading ? rest.slice(0, nextHeading.index) : rest;
+        if (!/^-\s+\S+/m.test(body)) {
+          errors.push(issue('templates', filePath, '“必须遵守”小节至少要有一条列表项'));
+        }
+      }
+    }
+
+    templates.push({ name, file: relFile });
+  }
+  return templates;
 }
 
 function lintRules(repoRoot, errors, warnings, overrides) {

@@ -22,6 +22,7 @@ const VALID_INDEX = [
   '| `machines/<主机名>.md` | 机器。 |',
   ''
 ].join('\n');
+const VALID_ESSENTIALS = '## 必须遵守\n\n- 中文交流。\n';
 const BUILTIN_SKILL = [
   '---',
   'name: aiwb',
@@ -40,6 +41,14 @@ function makeRepo(t, options = {}) {
   const rules = options.rules ?? { '01-test.md': VALID_RULE };
   const skills = options.skills ?? { aiwb: BUILTIN_SKILL };
   const index = options.index ?? VALID_INDEX;
+
+  const templatesDir = path.join(root, 'content', 'templates');
+  fs.mkdirSync(templatesDir, { recursive: true });
+  for (const [name, content] of Object.entries(
+    options.templates ?? { 'entry-essentials': VALID_ESSENTIALS }
+  )) {
+    fs.writeFileSync(path.join(templatesDir, `${name}.md`), content, 'utf8');
+  }
 
   const rulesDir = path.join(root, 'content', 'rules');
   fs.mkdirSync(rulesDir, { recursive: true });
@@ -62,15 +71,38 @@ function makeRepo(t, options = {}) {
   return root;
 }
 
-test('合法规则与内置技能通过校验', (t) => {
+test('合法入口模板、规则与内置技能通过校验', (t) => {
   const root = makeRepo(t);
   const result = lintContent(root);
 
   assert.equal(result.ok, true);
   assert.equal(result.errors.length, 0);
+  assert.equal(result.templates.length, 1);
+  assert.equal(result.templates[0].name, 'entry-essentials');
   assert.equal(result.rules.length, 1);
   assert.equal(result.skills.length, 1);
   assert.equal(result.skills[0].builtin, true);
+});
+
+test('入口模板占位符非法、缺少必须遵守小节或为空时报错', (t) => {
+  const badPlaceholder = makeRepo(t, {
+    templates: { 'entry-essentials': VALID_ESSENTIALS + '\n{{unknownKey}}\n' }
+  });
+  const placeholderResult = lintContent(badPlaceholder);
+  assert.equal(placeholderResult.ok, false);
+  assert.ok(
+    placeholderResult.errors.some((error) => error.message.includes('占位符 {{unknownKey}}'))
+  );
+
+  const missingSection = makeRepo(t, { templates: { 'entry-essentials': '# 其他\n' } });
+  const missingResult = lintContent(missingSection);
+  assert.ok(missingResult.errors.some((error) => error.message.includes('必须遵守')));
+
+  const emptySection = makeRepo(t, {
+    templates: { 'entry-essentials': '## 必须遵守\n\n（暂无）\n' }
+  });
+  const emptyResult = lintContent(emptySection);
+  assert.ok(emptyResult.errors.some((error) => error.message.includes('列表项')));
 });
 
 test('规则未登记到索引时报错', (t) => {

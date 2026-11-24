@@ -3023,7 +3023,12 @@ function renderContentList() {
 
   const rules = contentState.rules ?? [];
   const skills = contentState.skills ?? [];
+  const templates = contentState.templates ?? [];
   container.innerHTML = [
+    '<h3>入口模板</h3>',
+    templates.length > 0
+      ? templates.map(contentItemHtml).join('')
+      : '<p class="muted">没有可编辑的入口模板。</p>',
     '<h3>规则</h3>',
     rules.length > 0
       ? rules.map(contentItemHtml).join('')
@@ -3039,6 +3044,7 @@ function contentItemHtml(item) {
   const active =
     contentSelection && contentItemMatches(contentSelection, item.kind, item.name);
   const marks = [];
+  if (item.kind === 'template') marks.push('<span class="content-mark">入口</span>');
   if (item.isIndex) marks.push('<span class="content-mark">索引</span>');
   if (item.builtin) marks.push('<span class="content-mark">内置</span>');
   if (item.indexed === false) marks.push('<span class="content-mark warn">未登记</span>');
@@ -3073,6 +3079,7 @@ function paintContentEditor() {
   }
 
   const meta = [contentSelection.file, `哈希 ${hashShort(contentSelection.fileHash)}`];
+  if (contentSelection.kind === 'template') meta.push('入口模板 · 保存后需到部署页执行部署');
   if (contentSelection.isIndex) meta.push('规则索引');
   if (contentSelection.builtin) meta.push('内置技能');
   $('#content-editor-title').textContent = `${
@@ -3156,12 +3163,16 @@ async function loadContentPage() {
   const result = await api('content', { positionals: ['list'] });
   contentState = result;
   renderContentList();
-  $('#content-status').innerHTML = `<p class="notice ok">已加载 ${result.rules.length} 条规则、${result.skills.length} 个技能。</p>`;
+  $('#content-status').innerHTML = `<p class="notice ok">已加载 ${(result.templates ?? []).length} 个入口模板、${
+    result.rules.length
+  } 条规则、${result.skills.length} 个技能。</p>`;
 
   if (contentSelection) {
-    const exists = [...result.rules, ...result.skills].some((item) =>
-      contentItemMatches(item, contentSelection.kind, contentSelection.name)
-    );
+    const exists = [
+      ...(result.templates ?? []),
+      ...result.rules,
+      ...result.skills
+    ].some((item) => contentItemMatches(item, contentSelection.kind, contentSelection.name));
     if (exists) {
       await selectContentFile(contentSelection.kind, contentSelection.name);
       return;
@@ -3278,6 +3289,11 @@ function renderContentSaveApplied(result) {
       )}。</p>`
     );
   }
+  if (result.kind === 'template') {
+    blocks.push(
+      '<p class="hint">入口模板只影响构建产物，尚未写入各工具的入口文件；请到“部署”页预演并执行，WorkBuddy 的区块与拆分文件才会更新。</p>'
+    );
+  }
   blocks.push(contentIssueList(result.lint?.warnings, '提醒'));
   return blocks.filter(Boolean).join('');
 }
@@ -3301,9 +3317,9 @@ function renderContentLint(result) {
   const blocks = [
     `<p class="notice ${result.ok ? 'ok' : 'bad'}">内容校验${
       result.ok ? '通过' : '未通过'
-    }：规则 ${result.rules.length} 条，技能 ${result.skills.length} 个，错误 ${
-      result.errors.length
-    } 个，提醒 ${result.warnings.length} 个。</p>`
+    }：入口模板 ${(result.templates ?? []).length} 个，规则 ${result.rules.length} 条，技能 ${
+      result.skills.length
+    } 个，错误 ${result.errors.length} 个，提醒 ${result.warnings.length} 个。</p>`
   ];
   blocks.push(contentIssueList(result.errors, '错误'));
   blocks.push(contentIssueList(result.warnings, '提醒'));

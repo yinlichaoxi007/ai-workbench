@@ -9,22 +9,32 @@ import { acquireLock } from './lock.mjs';
 import { recordOperations } from './operation-log.mjs';
 import { toPosixPath } from './paths.mjs';
 
-const KIND_LABELS = { rule: '规则', skill: '技能' };
+const KIND_LABELS = { rule: '规则', skill: '技能', template: '入口模板' };
 const RULE_NAME_PATTERN = /^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** 可编辑的入口模板白名单；路径由白名单拼接，不接受任意文件名。 */
+const TEMPLATE_NAMES = new Set([
+  'entry-header',
+  'entry-essentials',
+  'entry-index',
+  'codebuddy-frontmatter',
+  'project-block'
+]);
 
 /**
- * 列出可编辑的规则与技能。
+ * 列出可编辑的规则、技能与入口模板。
  * @param {string} repoRoot 仓库根目录
- * @returns {{rules: Array<object>, skills: Array<object>}} 内容清单
+ * @returns {{rules: Array<object>, skills: Array<object>, templates: Array<object>}} 内容清单
  */
 export function listContent(repoRoot) {
   const rulesDir = path.join(repoRoot, 'content', 'rules');
   const skillsDir = path.join(repoRoot, 'content', 'skills');
+  const templatesDir = path.join(repoRoot, 'content', 'templates');
   const indexPath = path.join(rulesDir, '00-index.md');
   const indexText = fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf8') : '';
   const rules = [];
   const skills = [];
+  const templates = [];
 
   if (fs.existsSync(rulesDir)) {
     for (const fileName of listNames(rulesDir, 'file')) {
@@ -66,8 +76,32 @@ export function listContent(repoRoot) {
     }
   }
 
-  return { rules, skills };
+  if (fs.existsSync(templatesDir)) {
+    for (const name of TEMPLATE_NAMES) {
+      const filePath = path.join(templatesDir, `${name}.md`);
+      if (!fs.existsSync(filePath)) continue;
+      const buffer = fs.readFileSync(filePath);
+      const text = decodeUtf8(buffer, filePath);
+      templates.push({
+        kind: 'template',
+        name,
+        file: toPosixPath(path.relative(repoRoot, filePath)),
+        title: firstHeading(text) || TEMPLATE_TITLES[name] || name,
+        fileHash: sha256(buffer)
+      });
+    }
+  }
+
+  return { rules, skills, templates };
 }
+
+const TEMPLATE_TITLES = {
+  'entry-header': '入口头部',
+  'entry-essentials': '必须遵守',
+  'entry-index': '工作台索引',
+  'codebuddy-frontmatter': 'CodeBuddy 头部',
+  'project-block': '项目挂载块'
+};
 
 /**
  * 读取单个规则或技能正文。
@@ -230,7 +264,7 @@ export function saveContent(ctx, params = {}) {
 
 function resolveContentFile(repoRoot, kind, name) {
   if (!Object.hasOwn(KIND_LABELS, kind)) {
-    throw new Error(`内容类型必须是 rule 或 skill，收到：${kind ?? '（未指定）'}`);
+    throw new Error(`内容类型必须是 rule、skill 或 template，收到：${kind ?? '（未指定）'}`);
   }
 
   const value = String(name ?? '').trim();
@@ -240,6 +274,17 @@ function resolveContentFile(repoRoot, kind, name) {
     }
     const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
     if (!fs.existsSync(filePath)) throw new Error(`找不到规则文件：content/rules/${value}.md`);
+    return { repoRoot, kind, name: value, filePath };
+  }
+
+  if (kind === 'template') {
+    if (!TEMPLATE_NAMES.has(value)) {
+      throw new Error(`入口模板名称必须是以下之一：${[...TEMPLATE_NAMES].join('、')}`);
+    }
+    const filePath = path.join(repoRoot, 'content', 'templates', `${value}.md`);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`找不到入口模板文件：content/templates/${value}.md`);
+    }
     return { repoRoot, kind, name: value, filePath };
   }
 
