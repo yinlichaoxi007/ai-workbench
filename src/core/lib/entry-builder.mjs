@@ -11,6 +11,8 @@ import { formatLocalIso } from './time.mjs';
 
 const REFERENCE_KEYS = ['工作参考资料', '个人资料', '学习资料', '其他资料', '工作计划总结'];
 const SOURCE_DIRS = ['content/rules', 'content/templates', 'content/skills'];
+/** 本机技能目录：存在时一并计入构建源，使本机技能变更也能触发入口重建。 */
+const LOCAL_SKILL_DIR = 'local/skills';
 
 /**
  * 读取源文件并生成入口内容，不写入磁盘。
@@ -53,6 +55,12 @@ export function buildEntry(repoRoot, options = {}) {
   const essentialsTemplate = readText(path.join(templateDir, 'entry-essentials.md'));
   const indexTemplate = readText(path.join(templateDir, 'entry-index.md'));
 
+  const repoSkillsDir = path.join(repoRoot, 'content', 'skills');
+  const localSkillsDir = path.join(repoRoot, 'local', 'skills');
+  const skillsDirValue = fs.existsSync(localSkillsDir)
+    ? `${repoSkillsDir}\n  - 本机专用（不进仓库）：${localSkillsDir}`
+    : repoSkillsDir;
+
   const values = {
     repoPath: repoRoot,
     machine: machine.host,
@@ -60,7 +68,7 @@ export function buildEntry(repoRoot, options = {}) {
     contentHash,
     rulesIndexPath: path.join(repoRoot, 'content', 'rules', '00-index.md'),
     machinePath: machine.filePath,
-    skillsDir: path.join(repoRoot, 'content', 'skills'),
+    skillsDir: skillsDirValue,
     projectRoot: machine.paths['项目父级'],
     globalWorkbench: machine.paths['全局工作台'],
     referenceDirs: renderReferenceDirs(machine.paths),
@@ -208,7 +216,10 @@ function collectSourceFiles(repoRoot, machineFilePath) {
   const versionFile = path.join(repoRoot, 'VERSION');
   if (fs.existsSync(versionFile)) files.push(versionFile);
 
-  for (const relativeDir of SOURCE_DIRS) {
+  const sourceDirs = [...SOURCE_DIRS];
+  if (fs.existsSync(path.join(repoRoot, LOCAL_SKILL_DIR))) sourceDirs.push(LOCAL_SKILL_DIR);
+
+  for (const relativeDir of sourceDirs) {
     const absoluteDir = path.join(repoRoot, relativeDir);
     files.push(
       ...listFiles(absoluteDir, (filePath) => !path.basename(filePath).startsWith('.'))

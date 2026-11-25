@@ -11,6 +11,7 @@ import { loadMachine } from '../lib/machine.mjs';
 import { findBlock, removeBlock } from '../lib/merge-engine.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { listSkills } from '../lib/skills-index.mjs';
+import { skillSourceDirs } from '../lib/skill-sources.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 
@@ -323,13 +324,22 @@ function withSplitBlock(target) {
 }
 
 function planSkillsRemoval(repoRoot, tools) {
-  const skills = listSkills(repoRoot).map((skill) => ({ name: skill.name, dir: skill.dir }));
+  const skills = listSkills(repoRoot).map((skill) => ({
+    name: skill.name,
+    dir: skill.dir,
+    scope: skill.scope
+  }));
   const toolPlans = tools.map((tool) => planToolSkills(tool, skills));
   const links = toolPlans.flatMap((tool) => tool.links);
   const toolConflicts = toolPlans.filter((tool) => tool.action === 'conflict').length;
 
   return {
     sourceDir: path.join(repoRoot, 'content', 'skills'),
+    sourceDirs: skillSourceDirs(repoRoot).map((source) => ({
+      scope: source.scope,
+      relativeDir: source.relativeDir,
+      dir: source.dir
+    })),
     skills: skills.map((skill) => skill.name),
     tools: toolPlans,
     summary: {

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { listSkills } from './skills-index.mjs';
+import { skillSourceDirs } from './skill-sources.mjs';
 
 /**
  * 规划各工具技能目录与 content/skills 的 junction，不写入磁盘。
@@ -16,13 +17,23 @@ import { listSkills } from './skills-index.mjs';
  * }} 技能 junction 预演
  */
 export function planSkillJunctions(repoRoot, tools) {
+  const sourceDirs = skillSourceDirs(repoRoot).map((source) => ({
+    scope: source.scope,
+    relativeDir: source.relativeDir,
+    dir: source.dir
+  }));
   const sourceDir = path.join(repoRoot, 'content', 'skills');
-  const skills = listSkills(repoRoot).map((skill) => ({ name: skill.name, dir: skill.dir }));
-  const toolPlans = tools.map((tool) => planTool(tool, skills));
+  const skills = listSkills(repoRoot).map((skill) => ({
+    name: skill.name,
+    dir: skill.dir,
+    scope: skill.scope
+  }));
+  const toolPlans = tools.map((tool) => planTool(tool, skills, repoRoot));
   const summary = summarize(toolPlans, skills.length);
 
   return {
     sourceDir,
+    sourceDirs,
     skills,
     tools: toolPlans,
     summary,
@@ -93,6 +104,18 @@ export function applySkillJunctions(plan) {
         continue;
       }
 
+      if (link.action === 'replace-junction') {
+        try {
+          fs.rmSync(link.path, { recursive: false, force: false });
+        } catch (error) {
+          link.applyStatus = 'failed';
+          link.error = `移除失效链接失败：${error.message}`;
+          toolFailed += 1;
+          failed += 1;
+          continue;
+        }
+      }
+
       try {
         fs.symlinkSync(link.target, link.path, 'junction');
         link.applyStatus = 'created';
@@ -125,7 +148,7 @@ export function applySkillJunctions(plan) {
   return result;
 }
 
-function planTool(tool, skills) {
+function planTool(tool, skills, repoRoot) {
   const base = {
     id: tool.id,
     name: tool.name,
@@ -188,7 +211,7 @@ function planTool(tool, skills) {
     };
   }
 
-  const links = skills.map((skill) => planLink(tool.skillsDir, skill));
+  const links = skills.map((skill) => planLink(tool.skillsDir, skill, repoRoot));
   return {
     ...base,
     action: stat ? 'ready' : 'create-directory',
@@ -198,7 +221,7 @@ function planTool(tool, skills) {
   };
 }
 
-function planLink(skillsDir, skill) {
+function planLink(skillsDir, skill, repoRoot) {
   const linkPath = path.join(skillsDir, skill.name);
   const base = {
     skill: skill.name,
@@ -230,6 +253,15 @@ function planLink(skillsDir, skill) {
   try {
     currentTarget = fs.realpathSync(linkPath);
   } catch (error) {
+    const staleTarget = fs.readlinkSync(linkPath, { encoding: 'utf8' });
+    if (isSkillSourceTarget(staleTarget, repoRoot)) {
+      return {
+        ...base,
+        currentTarget: staleTarget,
+        action: 'replace-junction',
+        reason: '链接指向工作台已不存在的技能路径，将重建'
+      };
+    }
     return { ...base, action: 'conflict', reason: `链接无法解析：${error.message}` };
   }
 
@@ -244,10 +276,26 @@ function planLink(skillsDir, skill) {
   };
 }
 
+/** 判断链接目标是否落在工作台的技能源目录内，只有这种情况允许重建。 */
+function isSkillSourceTarget(target, repoRoot) {
+  if (!repoRoot) return false;
+  const value = normalizeForCompare(target);
+  return ['content', 'local'].some((scopeDir) => {
+    const base = normalizeForCompare(path.join(repoRoot, scopeDir, 'skills'));
+    return value === base || value.startsWith(`${base}/`);
+  });
+}
+
+function normalizeForCompare(value) {
+  let text = String(value ?? '');
+  if (text.startsWith('\\\\?\\')) text = text.slice(4);
+  return path.resolve(text).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 function summarize(tools, skillCount) {
   const links = tools.flatMap((tool) => tool.links);
   return {
-    create: links.filter((link) => link.action === 'create-junction').length,
+    create: links.filter((link) => ['create-junction', 'replace-junction'].includes(link.action)).length,
     unchanged: links.filter((link) => link.action === 'unchanged').length,
     conflict:
       links.filter((link) => link.action === 'conflict').length +

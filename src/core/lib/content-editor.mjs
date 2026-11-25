@@ -8,6 +8,7 @@ import { sha256 } from './hash.mjs';
 import { acquireLock } from './lock.mjs';
 import { recordOperations } from './operation-log.mjs';
 import { toPosixPath } from './paths.mjs';
+import { skillSourceDirs } from './skill-sources.mjs';
 
 const KIND_LABELS = { rule: '规则', skill: '技能', template: '入口模板' };
 const RULE_NAME_PATTERN = /^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -55,10 +56,10 @@ export function listContent(repoRoot) {
     }
   }
 
-  if (fs.existsSync(skillsDir)) {
-    for (const name of listNames(skillsDir, 'directory')) {
+  for (const source of skillSourceDirs(repoRoot)) {
+    for (const name of listNames(source.dir, 'directory')) {
       if (!SKILL_NAME_PATTERN.test(name)) continue;
-      const skillDir = path.join(skillsDir, name);
+      const skillDir = path.join(source.dir, name);
       const filePath = path.join(skillDir, 'SKILL.md');
       if (!fs.existsSync(filePath)) continue;
       const buffer = fs.readFileSync(filePath);
@@ -67,6 +68,8 @@ export function listContent(repoRoot) {
       skills.push({
         kind: 'skill',
         name,
+        scope: source.scope,
+        tracked: source.tracked,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
         description: String(meta.description ?? '').trim(),
@@ -75,6 +78,7 @@ export function listContent(repoRoot) {
       });
     }
   }
+  skills.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 
   if (fs.existsSync(templatesDir)) {
     for (const name of TEMPLATE_NAMES) {
@@ -291,11 +295,15 @@ function resolveContentFile(repoRoot, kind, name) {
   if (!SKILL_NAME_PATTERN.test(value)) {
     throw new Error('技能名称只能使用小写字母、数字和短横线');
   }
-  const filePath = path.join(repoRoot, 'content', 'skills', value, 'SKILL.md');
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`找不到技能文件：content/skills/${value}/SKILL.md`);
+  const candidates = skillSourceDirs(repoRoot, { includeMissing: true }).map((source) => ({
+    scope: source.scope,
+    filePath: path.join(source.dir, value, 'SKILL.md')
+  }));
+  const hit = candidates.find((candidate) => fs.existsSync(candidate.filePath));
+  if (!hit) {
+    throw new Error(`找不到技能文件：content/skills/${value}/SKILL.md 或 local/skills/${value}/SKILL.md`);
   }
-  return { repoRoot, kind, name: value, filePath };
+  return { repoRoot, kind, name: value, scope: hit.scope, filePath: hit.filePath };
 }
 
 function lintProposed(repoRoot, target, content) {

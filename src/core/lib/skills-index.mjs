@@ -2,37 +2,51 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { toPosixPath } from './paths.mjs';
+import { skillScopeLabel, skillSourceDirs } from './skill-sources.mjs';
 
 /**
- * 扫描 content/skills 下的技能目录。
+ * 扫描仓库技能与本机技能：先扫 content/skills，再扫 local/skills，同名以仓库技能为准。
  * @param {string} repoRoot 仓库根目录
- * @returns {Array<{name: string, description: string, dir: string, file: string, relativeFile: string}>} 技能列表
+ * @returns {Array<{name: string, description: string, builtin: boolean, scope: string, tracked: boolean, dir: string, file: string, relativeFile: string}>} 技能列表
  */
 export function listSkills(repoRoot) {
-  const skillsDir = path.join(repoRoot, 'content', 'skills');
-  if (!fs.existsSync(skillsDir)) return [];
+  const skills = [];
+  const seen = new Set();
 
-  return fs
-    .readdirSync(skillsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => {
-      const dir = path.join(skillsDir, entry.name);
+  for (const source of skillSourceDirs(repoRoot)) {
+    let entries;
+    try {
+      entries = fs.readdirSync(source.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(source.dir, entry.name);
       const file = path.join(dir, 'SKILL.md');
-      if (!fs.existsSync(file)) return null;
+      if (!fs.existsSync(file)) continue;
 
       const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'));
+      const name = String(meta.name || entry.name);
+      if (seen.has(name)) continue;
+      seen.add(name);
+
       const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
-      return {
-        name: String(meta.name || entry.name),
+      skills.push({
+        name,
         description: String(meta.description || '').trim(),
         builtin,
+        scope: source.scope,
+        tracked: source.tracked,
         dir,
         file,
         relativeFile: toPosixPath(path.relative(repoRoot, file))
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+      });
+    }
+  }
+
+  return skills.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
 /**
@@ -48,8 +62,28 @@ export function renderSkillsIndex(skills) {
   return skills
     .map((skill) => {
       const description = skill.description || '（无描述）';
-      const badge = skill.builtin ? '（内置）' : '';
+      const badges = [];
+      if (skill.builtin) badges.push('内置');
+      if (skill.scope === 'local') badges.push('本机专用，不进仓库');
+      const badge = badges.length > 0 ? `（${badges.join('，')}）` : '';
       return `- ${skill.name}${badge}：${description}（\`${skill.relativeFile}\`）`;
     })
     .join('\n');
+}
+
+/**
+ * 生成技能来源说明，用于构建产物与状态输出。
+ * @param {ReturnType<typeof listSkills>} skills 技能列表
+ * @returns {string} 说明文本
+ */
+export function renderSkillScopes(skills) {
+  const groups = new Map();
+  for (const skill of skills) {
+    const key = skillScopeLabel(skill.scope);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(skill.name);
+  }
+  return [...groups.entries()]
+    .map(([label, names]) => `${label} ${names.length} 个：${names.join('、')}`)
+    .join('；');
 }

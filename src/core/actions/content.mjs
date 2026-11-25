@@ -52,7 +52,7 @@ export async function run(ctx, params = {}) {
     case 'new-skill':
       if (!target) {
         throw new Error(
-          '用法：aiwb content new-skill <name> --description "触发场景" [--title "标题"] [--dry-run] [--build]'
+          '用法：aiwb content new-skill <name> --description "触发场景" [--local] [--title "标题"] [--dry-run] [--build]'
         );
       }
       return createSkillAction(ctx, params, target);
@@ -89,6 +89,7 @@ function createSkillAction(ctx, params, name) {
     name,
     title: params.title,
     description: params.description,
+    scope: params.local === true ? 'local' : 'repo',
     dryRun: params.dryRun === true
   });
   return buildAfterCreate(ctx, params, result, () => {

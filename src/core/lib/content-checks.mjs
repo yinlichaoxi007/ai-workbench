@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { toPosixPath } from './paths.mjs';
+import { skillSourceDirs } from './skill-sources.mjs';
 
 /** 必须存在且标记 builtin: true 的技能；删除或改名只能通过仓库维护。 */
 export const REQUIRED_BUILTIN_SKILLS = ['aiwb'];
@@ -157,74 +158,94 @@ function lintRules(repoRoot, errors, warnings, overrides) {
 }
 
 function lintSkills(repoRoot, errors, warnings, overrides) {
-  const skillsDir = path.join(repoRoot, 'content', 'skills');
-  if (!fs.existsSync(skillsDir)) {
-    errors.push(issue('skills', skillsDir, '缺少 content/skills 目录'));
+  const sources = skillSourceDirs(repoRoot, { includeMissing: true });
+  const repoSource = sources.find((source) => source.scope === 'repo') ?? sources[0];
+  if (!fs.existsSync(repoSource.dir)) {
+    errors.push(issue('skills', repoSource.dir, '缺少 content/skills 目录'));
     return [];
   }
-
-  const dirNames = fs
-    .readdirSync(skillsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
 
   const skills = [];
   const names = new Map();
 
-  for (const dirName of dirNames) {
-    const skillDir = path.join(skillsDir, dirName);
-    const filePath = path.join(skillDir, 'SKILL.md');
+  for (const source of sources) {
+    if (!fs.existsSync(source.dir)) continue;
+    const isLocal = source.scope === 'local';
+    const dirNames = fs
+      .readdirSync(source.dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
 
-    if (!fs.existsSync(filePath)) {
-      errors.push(issue('skills', skillDir, '技能目录缺少 SKILL.md'));
-      continue;
-    }
+    for (const dirName of dirNames) {
+      const skillDir = path.join(source.dir, dirName);
+      const filePath = path.join(skillDir, 'SKILL.md');
 
-    const text = readText(repoRoot, filePath, overrides);
-    const { meta } = parseFrontmatter(text);
-    const name = String(meta.name ?? '').trim();
-    const description = String(meta.description ?? '').trim();
-    const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
+      if (!fs.existsSync(filePath)) {
+        errors.push(issue('skills', skillDir, '技能目录缺少 SKILL.md'));
+        continue;
+      }
 
-    if (!SKILL_NAME_PATTERN.test(dirName)) {
-      errors.push(issue('skills', skillDir, '技能目录名应为小写短横线格式'));
-    }
-    if (!name) {
-      errors.push(issue('skills', filePath, 'frontmatter 缺少 name'));
-    } else if (name !== dirName) {
-      errors.push(issue('skills', filePath, `name“${name}”与目录名“${dirName}”不一致`));
-    }
-    if (!description) {
-      errors.push(issue('skills', filePath, 'frontmatter 缺少 description（写清触发场景）'));
-    } else if (description.length < 10) {
-      warnings.push(issue('skills', filePath, 'description 偏短，建议写清触发场景'));
-    }
-    if (ABSOLUTE_PATH_PATTERN.test(text)) {
-      errors.push(issue('skills', filePath, '技能正文不应包含本机盘符绝对路径'));
-    }
-    if (name && names.has(name)) {
-      errors.push(issue('skills', filePath, `技能 name“${name}”与 ${names.get(name)} 重复`));
-    } else if (name) {
-      names.set(name, dirName);
-    }
+      const text = readText(repoRoot, filePath, overrides);
+      const { meta } = parseFrontmatter(text);
+      const name = String(meta.name ?? '').trim();
+      const description = String(meta.description ?? '').trim();
+      const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
+      const scopeLabel = isLocal ? '本机技能' : '技能';
 
-    skills.push({
-      name: name || dirName,
-      dir: dirName,
-      file: toPosixPath(path.relative(repoRoot, filePath)),
-      description,
-      builtin
-    });
+      if (!SKILL_NAME_PATTERN.test(dirName)) {
+        errors.push(issue('skills', skillDir, '技能目录名应为小写短横线格式'));
+      }
+      if (!name) {
+        errors.push(issue('skills', filePath, 'frontmatter 缺少 name'));
+      } else if (name !== dirName) {
+        errors.push(issue('skills', filePath, `name“${name}”与目录名“${dirName}”不一致`));
+      }
+      if (!description) {
+        errors.push(issue('skills', filePath, 'frontmatter 缺少 description（写清触发场景）'));
+      } else if (description.length < 10) {
+        warnings.push(issue('skills', filePath, 'description 偏短，建议写清触发场景'));
+      }
+      if (ABSOLUTE_PATH_PATTERN.test(text)) {
+        if (isLocal) {
+          warnings.push(
+            issue('skills', filePath, '本机技能正文包含本机盘符绝对路径；建议改为从机器档案取路径')
+          );
+        } else {
+          errors.push(issue('skills', filePath, '技能正文不应包含本机盘符绝对路径'));
+        }
+      }
+      if (name && names.has(name)) {
+        if (isLocal) {
+          warnings.push(
+            issue('skills', filePath, `本机技能“${name}”与 ${names.get(name)} 同名，构建与部署以仓库技能为准`)
+          );
+        } else {
+          errors.push(issue('skills', filePath, `技能 name“${name}”与 ${names.get(name)} 重复`));
+        }
+      } else if (name) {
+        names.set(name, isLocal ? `本机技能 ${dirName}` : dirName);
+      }
+
+      skills.push({
+        name: name || dirName,
+        dir: dirName,
+        scope: source.scope,
+        tracked: source.tracked,
+        file: toPosixPath(path.relative(repoRoot, filePath)),
+        description,
+        builtin
+      });
+    }
   }
 
   for (const required of REQUIRED_BUILTIN_SKILLS) {
-    const skill = skills.find((item) => item.name === required);
+    const skill = skills.find((item) => item.name === required && item.scope === 'repo');
     if (!skill) {
-      errors.push(issue('skills', skillsDir, `缺少内置技能 ${required}；内置技能只能通过仓库维护`));
+      errors.push(issue('skills', repoSource.dir, `缺少内置技能 ${required}；内置技能只能通过仓库维护`));
     } else if (!skill.builtin) {
       errors.push(
-        issue('skills', path.join(skillsDir, required, 'SKILL.md'), `内置技能 ${required} 必须标记 builtin: true`)
+        issue('skills', path.join(repoSource.dir, required, 'SKILL.md'), `内置技能 ${required} 必须标记 builtin: true`)
       );
     }
   }

@@ -173,7 +173,10 @@ test('GUI 只开放只读动作，写入必须显式确认', machineSkip, async 
   assert.equal(preview.status, 200);
   assert.equal(preview.data.result.dryRun, true);
   assert.equal(preview.data.result.targets.length, 7);
-  assert.equal(preview.data.result.skills.skills.length, 2);
+  const guiSkillNames = preview.data.result.skills.skills.map((skill) => skill.name);
+  for (const required of ['aiwb', 'work-summary']) {
+    assert.ok(guiSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
+  }
   assert.equal(preview.data.result.skills.tools.length, 7);
 
   const check = await call(server, 'build', { check: true });

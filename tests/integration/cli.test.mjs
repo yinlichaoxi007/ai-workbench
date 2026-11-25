@@ -160,7 +160,10 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   assert.ok(data.global);
   assert.ok(data.global.linkPath);
   assert.equal(data.skills.applied, false);
-  assert.equal(data.skills.skills.length, 2);
+  const repoSkillNames = data.skills.skills.map((skill) => skill.name);
+  for (const required of ['aiwb', 'work-summary']) {
+    assert.ok(repoSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
+  }
   assert.equal(data.skills.tools.length, 7);
   const qoderSkills = data.skills.tools.find((tool) => tool.id === 'qoder-cn');
   assert.ok(['create-directory', 'ready'].includes(qoderSkills.action));

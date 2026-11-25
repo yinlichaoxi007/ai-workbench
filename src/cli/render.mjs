@@ -154,8 +154,12 @@ export function renderContent(result) {
       );
     }
     for (const skill of result.skills) {
+      const marks = [
+        skill.builtin ? '内置' : null,
+        skill.scope === 'local' ? '本机专用，不进仓库' : null
+      ].filter(Boolean);
       lines.push(
-        `  [技能] ${skill.file}${skill.builtin ? '（内置）' : ''} - ${skill.title}`
+        `  [技能] ${skill.file}${marks.length > 0 ? `（${marks.join('，')}）` : ''} - ${skill.title}`
       );
     }
     return lines.join('\n');
@@ -200,6 +204,16 @@ export function renderContent(result) {
     result.dryRun ? '内容创建预演（不会写入文件）' : '内容已创建',
     `  文件：${result.file}`
   ];
+
+  if (result.subcommand === 'new-skill') {
+    lines.push(
+      `  来源：${
+        result.scope === 'local'
+          ? '本机专用（local/skills，不进仓库、不分发）'
+          : '仓库（content/skills，随仓库分发）'
+      }`
+    );
+  }
 
   if (result.subcommand === 'new-rule') {
     const prefix = result.dryRun ? '将' : '已';
@@ -794,12 +808,20 @@ function renderGlobal(global) {
 function renderSkills(skills, applied) {
   if (!skills) return ['技能 junction：本次未规划'];
 
-  const lines = ['技能 junction：', `  源目录：${skills.sourceDir}`];
+  const sourceDirs = skills.sourceDirs ?? [{ relativeDir: 'content/skills', dir: skills.sourceDir }];
+  const lines = ['技能 junction：'];
+  for (const source of sourceDirs) {
+    lines.push(`  源目录：${source.dir}${source.scope === 'local' ? '（本机专用，不进仓库）' : ''}`);
+  }
   if (skills.skills.length === 0) {
     lines.push('  技能：暂无自建技能');
     return lines;
   }
-  lines.push(`  技能：${skills.skills.map((skill) => skill.name).join('、')}`);
+  lines.push(
+    `  技能：${skills.skills
+      .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
+      .join('、')}`
+  );
   if (skills.aborted) {
     lines.push('  本次未执行：入口写入失败或全局工作台冲突。');
   }
@@ -1264,6 +1286,7 @@ function skillStatusLabel(status) {
   return (
     {
       'create-junction': '[新建]',
+      'replace-junction': '[已重建]',
       'create-directory': '[新建]',
       created: '[已创建]',
       unchanged: '[无变化]',

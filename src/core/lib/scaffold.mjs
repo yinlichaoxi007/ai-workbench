@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile } from './fs-safe.mjs';
 import { toPosixPath } from './paths.mjs';
+import { normalizeSkillScope } from './skill-sources.mjs';
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
@@ -87,7 +88,8 @@ export function createSkill(repoRoot, params = {}) {
     throw new Error('必须提供 --description，写清技能在什么场景下使用');
   }
 
-  const skillsDir = path.join(repoRoot, 'content', 'skills');
+  const scope = normalizeSkillScope(params.scope);
+  const skillsDir = path.join(repoRoot, ...(scope === 'local' ? ['local', 'skills'] : ['content', 'skills']));
   const skillDir = path.join(skillsDir, name);
   if (fs.existsSync(skillDir)) {
     throw new Error(`技能目录已存在：${toPosixPath(path.relative(repoRoot, skillDir))}`);
@@ -106,6 +108,7 @@ export function createSkill(repoRoot, params = {}) {
     subcommand: 'new-skill',
     dryRun,
     name,
+    scope,
     file: toPosixPath(path.relative(repoRoot, path.join(skillDir, 'SKILL.md'))),
     path: path.join(skillDir, 'SKILL.md'),
     description,

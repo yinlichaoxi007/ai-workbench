@@ -209,6 +209,51 @@ test('版本核对未通过的工具跳过技能 junction', (t) => {
   assert.equal(fs.existsSync(skillsDir), false);
 });
 
+test('技能在本机技能与仓库技能之间换源后，失效链接自动重建', (t) => {
+  const { home, repo } = makeRepo(t);
+  const skillsDir = path.join(home, '.demo', 'skills');
+  const tool = makeTool({ skillsDir });
+
+  applySkillJunctions(planSkillJunctions(repo, [tool]));
+  const linkPath = path.join(skillsDir, 'demo');
+
+  const localDir = path.join(repo, 'local', 'skills');
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.renameSync(path.join(repo, 'content', 'skills', 'demo'), path.join(localDir, 'demo'));
+
+  const plan = planSkillJunctions(repo, [tool]);
+  assert.equal(plan.tools[0].links[0].action, 'replace-junction');
+  assert.match(plan.tools[0].links[0].reason, /已不存在/);
+  assert.equal(plan.summary.create, 1);
+  assert.equal(plan.summary.conflict, 0);
+
+  const applied = applySkillJunctions(plan);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.tools[0].links[0].applyStatus, 'created');
+  assert.equal(
+    path.resolve(fs.realpathSync(linkPath)),
+    path.resolve(fs.realpathSync(path.join(localDir, 'demo')))
+  );
+});
+
+test('失效链接指向工作台外部路径时仍视为冲突，不自动删除', (t) => {
+  const { home, repo, root } = makeRepo(t);
+  const skillsDir = path.join(home, '.demo', 'skills');
+  fs.mkdirSync(skillsDir, { recursive: true });
+  const outside = path.join(root, 'outside-skill');
+  fs.mkdirSync(outside, { recursive: true });
+  const linkPath = path.join(skillsDir, 'demo');
+  fs.symlinkSync(outside, linkPath, 'junction');
+  fs.rmdirSync(outside);
+
+  const plan = planSkillJunctions(repo, [makeTool({ skillsDir })]);
+  assert.equal(plan.tools[0].links[0].action, 'conflict');
+  assert.match(plan.tools[0].links[0].reason, /无法解析/);
+
+  applySkillJunctions(plan);
+  assert.equal(fs.lstatSync(linkPath).isSymbolicLink(), true);
+});
+
 test('技能目录路径已存在但不是目录时视为冲突', (t) => {
   const { home, repo } = makeRepo(t);
   const skillsDir = path.join(home, '.demo', 'skills');

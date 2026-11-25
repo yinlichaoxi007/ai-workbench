@@ -30,7 +30,7 @@ builtin: true
 - 校验内容：`aiwb content lint`。
 - 查看与编辑：`aiwb content list` 列出规则与技能，`aiwb content read <rule|skill> <名称>` 读取正文与哈希；修改后用 `aiwb content save <rule|skill> <名称> --content-file <路径>` 预演，确认后加 `--expected-hash <读取时的哈希> --apply` 写入并重建构建。
 - 新增规则：`aiwb content new-rule <slug> --title "标题"`，再补正文；加 `--build` 会立即重建构建。
-- 新增技能：`aiwb content new-skill <name> --description "触发场景"`，再补正文；加 `--build` 会立即重建构建。
+- 新增技能：`aiwb content new-skill <name> --description "触发场景"`，再补正文；加 `--local` 建到 `local/skills/`（本机专用，不进仓库），加 `--build` 会立即重建构建。技能分两类来源：`content/skills/` 随仓库分发给其他用户，`local/skills/` 只在本机使用（`local/` 整目录被忽略）。判定标准是**业务场景是否通用**，不是正文里有没有本机路径；进仓库要慎重，拿不准先放本机。两类技能都不写盘符绝对路径，本机地址与路径一律从机器档案取。
 - 构建：`aiwb build`；只检查：`aiwb build --check`。
 - 部署预演：`aiwb deploy --dry-run`，或在 GUI 部署页点“预演”；预演只读。
 - 部署执行：`aiwb deploy --apply`，或在 GUI 部署页勾选确认后点“执行部署”；先看预演，确认后再写。入口写入后会创建或复用各工具的技能 junction。

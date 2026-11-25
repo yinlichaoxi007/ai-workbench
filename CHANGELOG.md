@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 技能分两类来源：`content/skills/` 随仓库分发给其他用户，新增的 `local/skills/` 只在本机使用（`local/` 整目录被 `.gitignore` 忽略，不进仓库、不分发）。技能扫描、入口技能索引、技能 junction 部署与卸载、内容校验与内容读写统一走来源列表；入口索引与 `content list` 标注「本机专用，不进仓库」，入口「技能目录」一栏同时列出本机目录。
+- `content new-skill` 新增 `--local`（GUI 内容页对应布尔项），直接建到 `local/skills/`；`content list/read/save` 同时支持两类来源，同名时以仓库技能为准。
+- 内容校验对两类来源分档：仓库技能正文含盘符绝对路径仍报错，本机技能只提醒；同名技能以仓库为准，本机同名项忽略并提醒；内置技能只能在 `content/skills/` 中维护。
+- 技能在两类来源之间迁移后，指向旧位置且目标已不存在的 junction 识别为失效并自动重建；指向工作台之外或非技能目录的失效链接仍视为冲突，不自动删除。
+- 同步 `AGENTS.md` 进仓库审慎原则、`docs/maintenance.md` 技能来源说明、`local/README.md` 与 `aiwb` 技能说明；新增本机技能列举、索引标注、校验分档、`--local` 建目录、换源重建与外部失效链接的单元测试，部署预演与 GUI 的「技能数量」断言改为按名称存在性判断，避免依赖本机技能目录。
+
 - WorkBuddy 用户级部署改为记忆注入：向账号记忆 `user-<uid>-<企业 id 或 personal>/MEMORY.md` 写入带 `USER-GLOBAL-RULES:BEGIN/END` 标记的区块，区块外既有记忆保持原样；工作台内容与既有记忆共用每会话 4000 字符注入额度。
 - WorkBuddy 账号记忆目录不硬编码：从配置根 `storage/skeleton/account-snapshot.json` 的 `primary` 读取 `uid`、`enterpriseId` 与 `savedAt`，按应用同规则生成目录名；快照缺失、无效、超过 4096 字节或超过 30 天时不再写设备根：解析回落到设备根 `MEMORY.md` 并在 `detect`、`deploy`、`status`、`settings` 与 GUI 中给出 `entryPathProblem` 提示，部署按需人工阻止（配置根下已有账号目录时提示疑似已登出，否则提示未检测到已登录账号），先登录 WorkBuddy 再部署；确认要固定入口时用 `tools.workbuddy.entryPath` 显式覆盖。工具路径覆盖优先于账号解析。
 - 记忆注入按预算选择形态：注入上限 4000、目标线 3400、区块预算 600；区块与全文合计在目标线内才内联，超过目标线只保留置顶钩子，正文写入 `<配置根>/memory/ai-workbench-global-rules.md`；超过注入上限时置顶钩子仍写入并警告，非置顶放置阻止。
