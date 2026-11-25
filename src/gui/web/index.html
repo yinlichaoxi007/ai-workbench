@@ -148,8 +148,27 @@
               aria-label="合并结果，仅工作台块正文可编辑"
             ></textarea>
           </div>
+          <div id="merge-split-cols" class="merge-split-cols" hidden>
+            <div class="merge-col">
+              <h2>现有拆分文件</h2>
+              <textarea
+                id="merge-split-existing"
+                readonly
+                spellcheck="false"
+                aria-label="现有拆分文件"
+              ></textarea>
+            </div>
+            <div class="merge-col">
+              <h2>拆分文件结果（可编辑）</h2>
+              <textarea
+                id="merge-split-result"
+                spellcheck="false"
+                aria-label="拆分文件合并结果，头部不可改动"
+              ></textarea>
+            </div>
+          </div>
         </div>
-        <p class="hint">右栏可编辑；块外的任何改动都会在校验时被拒绝。点击“校验结果”确认只有块内正文变化后再写入；写入前若入口或构建内容已变化，会要求重新预演。</p>
+        <p class="hint">右栏可编辑；块外的任何改动都会在校验时被拒绝。点击“校验结果”确认只有块内正文变化后再写入；写入前若入口或构建内容已变化，会要求重新预演。WorkBuddy 使用记忆注入：区块是规则正文且没有拆分文件时只合并区块；区块是钩子且拆分文件由工作台生成时，区块与拆分文件一起原子写入，任一侧校验不过都不写。状态不匹配或标记异常只阻断，不生成可写建议。</p>
         <div class="row">
           <button id="merge-validate" disabled>校验结果</button>
         </div>

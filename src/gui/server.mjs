@@ -184,7 +184,7 @@ function assertAllowed(action, params, { repoRoot, hostname }) {
     throw httpError(400, 'apply 与 dryRun 不能同时使用');
   }
   if (action === 'merge') {
-    if (params.contentFile) {
+    if (params.contentFile || params.contentSplitFile) {
       throw httpError(403, 'GUI 不读取任意文件，合并内容由页面编辑器提交');
     }
     if (params.apply && params.dryRun) {
@@ -331,12 +331,16 @@ function sanitizeParams(raw) {
     title: typeof input.title === 'string' ? input.title : undefined,
     description: typeof input.description === 'string' ? input.description : undefined,
     content: typeof input.content === 'string' ? input.content : undefined,
+    contentSplit: typeof input.contentSplit === 'string' ? input.contentSplit : undefined,
     contentFile: typeof input.contentFile === 'string' ? input.contentFile : undefined,
+    contentSplitFile: typeof input.contentSplitFile === 'string' ? input.contentSplitFile : undefined,
     changes: sanitizeChanges(input.changes),
     expectedFileHash:
       typeof input.expectedFileHash === 'string' ? input.expectedFileHash : undefined,
     expectedBuildHash:
       typeof input.expectedBuildHash === 'string' ? input.expectedBuildHash : undefined,
+    expectedSplitHash:
+      typeof input.expectedSplitHash === 'string' ? input.expectedSplitHash : undefined,
     check: input.check === true,
     apply: input.apply === true,
     dryRun: input.dryRun === true,

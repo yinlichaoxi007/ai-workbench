@@ -139,6 +139,8 @@ test('GUI 无可执行内容时相关按钮初始禁用', machineSkip, async (t)
   const page = await fetch(`http://127.0.0.1:${server.port}/?token=${server.token}`);
   const html = await page.text();
   assert.match(html, /id="merge-load" class="primary" disabled/);
+  assert.match(html, /id="merge-split-cols" class="merge-split-cols" hidden/);
+  assert.match(html, /id="merge-split-result"/);
   assert.match(html, /id="settings-preview" class="primary" disabled/);
   assert.match(html, /id="settings-reset" disabled/);
   assert.match(html, /id="backup-prune" disabled/);

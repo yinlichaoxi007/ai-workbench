@@ -478,6 +478,10 @@ code {
   margin: 14px 0 10px;
 }
 
+.merge-split-cols {
+  display: contents;
+}
+
 .merge-col {
   display: flex;
   flex-direction: column;

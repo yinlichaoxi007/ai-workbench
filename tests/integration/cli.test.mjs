@@ -6,6 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBlock, replaceBlock, wrapBlock } from '../../src/core/lib/merge-engine.mjs';
+import {
+  DEFAULT_MEMORY_MARKERS,
+  SPLIT_FILE_HEADER,
+  buildMemoryHook,
+  buildSplitFileContent
+} from '../../src/core/lib/memory-block.mjs';
 import { parseSettingsText } from '../../src/core/lib/settings.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -2579,4 +2585,132 @@ test('diagnose 生成诊断目录与 zip，且不包含机器设置值或内容�
   assert.match(human.stdout, /诊断包已生成/);
   assert.match(human.stdout, /压缩包/);
   assert.match(human.stdout, /本机路径与主机名/);
+});
+
+function prepareWorkBuddy(sandbox, { inline = false } = {}) {
+  const configRoot = path.join(sandbox.home, '.workbuddy');
+  const uid = '11111111-2222-3333-4444-555555555555';
+  const memoryPath = path.join(configRoot, `user-${uid}-personal`, 'MEMORY.md');
+  const splitPath = path.join(configRoot, 'memory', 'ai-workbench-global-rules.md');
+  const snapshotPath = path.join(configRoot, 'storage', 'skeleton', 'account-snapshot.json');
+  if (inline) {
+    const registryPath = path.join(sandbox.repo, 'adapters', 'targets.json');
+    const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+    const workbuddy = registry.tools.find((tool) => tool.id === 'workbuddy');
+    workbuddy.entry.budget = { injectLimit: 30000, targetLimit: 30000, blockBudget: 20000 };
+    fs.writeFileSync(registryPath, `${JSON.stringify(registry, null, 2)}\n`, 'utf8');
+  }
+  fs.mkdirSync(path.dirname(memoryPath), { recursive: true });
+  const original = inline ? '# 我的记忆\n' : `# 我的记忆\n\n${'x'.repeat(4000)}\n`;
+  fs.writeFileSync(memoryPath, original, 'utf8');
+  fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
+  fs.writeFileSync(
+    snapshotPath,
+    JSON.stringify({
+      primary: { version: 1, uid, nickname: '测试账号', type: 'personal', savedAt: Date.now() }
+    }),
+    'utf8'
+  );
+  const deploy = runSandboxCli(sandbox, ['deploy', '--tool', 'workbuddy', '--apply', '--json']);
+  assert.equal(deploy.status, 0, deploy.stderr);
+  assert.equal(JSON.parse(deploy.stdout).apply.written, 1);
+  return { memoryPath, splitPath, original };
+}
+
+test('merge workbuddy 钩子模式双文件原子写入并同步部署记录', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const { memoryPath, splitPath, original } = prepareWorkBuddy(sandbox);
+
+  const splitText = fs.readFileSync(splitPath, 'utf8');
+  fs.writeFileSync(splitPath, `${splitText.trimEnd()}\n- 手工改过的条目\n`, 'utf8');
+
+  const preview = runSandboxCli(sandbox, ['merge', 'workbuddy', '--json']);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.memory.mode, 'hook');
+  assert.equal(plan.canApply, true);
+  assert.equal(plan.split.owned, true);
+  assert.equal(plan.split.modifiedSinceDeploy, true);
+  assert.ok(plan.suggestedSplit.includes('手工改过的条目') === false);
+  assert.ok(plan.expected.splitHash);
+
+  const memoryContent = path.join(sandbox.repo, 'merge-memory.md');
+  const splitContent = path.join(sandbox.repo, 'merge-split.md');
+  const mergedSplit = `${plan.suggestedSplit.trimEnd()}\n- 手工合并条目\n`;
+  fs.writeFileSync(memoryContent, plan.suggested, 'utf8');
+  fs.writeFileSync(splitContent, mergedSplit, 'utf8');
+
+  const applied = runSandboxCli(sandbox, [
+    'merge',
+    'workbuddy',
+    '--apply',
+    '--content-file',
+    memoryContent,
+    '--split-content-file',
+    splitContent,
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'written');
+  assert.equal(result.memory.mode, 'hook');
+  assert.match(result.merged.splitHash, /^sha256:/);
+  assert.ok(result.merged.splitBackup);
+
+  const writtenMemory = fs.readFileSync(memoryPath, 'utf8');
+  assert.ok(writtenMemory.endsWith(original));
+  assert.equal(findBlock(writtenMemory, DEFAULT_MEMORY_MARKERS).inner, buildMemoryHook(splitPath));
+  assert.equal(
+    fs.readFileSync(splitPath, 'utf8'),
+    `${mergedSplit.trimEnd()}\n`
+  );
+
+  const state = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(state.targets.workbuddy.memoryMode, 'hook');
+  assert.equal(state.targets.workbuddy.splitFileHash, result.merged.splitHash);
+  assert.equal(state.targets.workbuddy.blockHash, result.merged.blockHash);
+  assert.equal(state.targets.workbuddy.manualMerge, true);
+});
+
+test('merge workbuddy 内联模式只写区块，状态不匹配时阻断', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const { memoryPath, splitPath, original } = prepareWorkBuddy(sandbox, { inline: true });
+
+  const preview = runSandboxCli(sandbox, ['merge', 'workbuddy', '--json']);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.memory.mode, 'inline');
+  assert.equal(plan.canApply, true);
+  assert.equal(plan.suggestedSplit, null);
+  assert.equal(fs.existsSync(splitPath), false);
+
+  const memoryContent = path.join(sandbox.repo, 'merge-inline.md');
+  fs.writeFileSync(memoryContent, plan.suggested, 'utf8');
+  const applied = runSandboxCli(sandbox, [
+    'merge',
+    'workbuddy',
+    '--apply',
+    '--content-file',
+    memoryContent,
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'written');
+  assert.equal(result.merged.splitHash, null);
+  assert.ok(fs.readFileSync(memoryPath, 'utf8').endsWith(original));
+
+  const state = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(state.targets.workbuddy.memoryMode, 'inline');
+  assert.equal(state.targets.workbuddy.splitFileHash, null);
+
+  fs.mkdirSync(path.dirname(splitPath), { recursive: true });
+  fs.writeFileSync(splitPath, buildSplitFileContent('多出来的拆分文件'), 'utf8');
+  const mismatch = runSandboxCli(sandbox, ['merge', 'workbuddy', '--json']);
+  const blocked = JSON.parse(mismatch.stdout);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.issues[0].code, 'mode-mismatch');
+  assert.equal(blocked.suggested, null);
+  assert.ok(fs.existsSync(splitPath));
+  assert.equal(fs.readFileSync(splitPath, 'utf8').includes(SPLIT_FILE_HEADER), true);
 });

@@ -75,6 +75,24 @@ export function parseArgs(argv) {
       const value = arg.slice('--content-file='.length);
       if (!value) throw new Error('--content-file 需要一个文件路径');
       options.contentFile = value;
+    } else if (arg === '--split-content-file') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('-')) throw new Error('--split-content-file 需要一个文件路径');
+      options.contentSplitFile = value;
+      index += 1;
+    } else if (arg.startsWith('--split-content-file=')) {
+      const value = arg.slice('--split-content-file='.length);
+      if (!value) throw new Error('--split-content-file 需要一个文件路径');
+      options.contentSplitFile = value;
+    } else if (arg === '--expected-split-hash') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('-')) throw new Error('--expected-split-hash 需要一个文件哈希');
+      options.expectedSplitHash = value;
+      index += 1;
+    } else if (arg.startsWith('--expected-split-hash=')) {
+      const value = arg.slice('--expected-split-hash='.length);
+      if (!value) throw new Error('--expected-split-hash 需要一个文件哈希');
+      options.expectedSplitHash = value;
     } else if (arg === '--root') {
       const value = args[index + 1];
       if (!value || value.startsWith('-')) throw new Error('--root 需要一个项目父级路径');

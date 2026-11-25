@@ -918,13 +918,22 @@ function mergeEntryPlaceholder(entry) {
   return '';
 }
 
+function isMemoryMerge(result) {
+  return result?.tool?.strategy === 'memory-block';
+}
+
+function splitMergePlaceholder(split) {
+  if (!split?.exists) return '（拆分文件不存在）';
+  if (split.text === null) return `（拆分文件不是可写文本：${split.encoding}）`;
+  return '';
+}
+
 function fillMergeToolSelect(tools) {
   const select = $('#merge-tool');
   const current = select.value;
   select.innerHTML = '<option value="">选择工具</option>';
   for (const tool of tools) {
     if (!tool.enabled || (!tool.installed && !tool.custom)) continue;
-    if (tool.strategy === 'memory-block') continue;
     const option = document.createElement('option');
     option.value = tool.id;
     option.textContent = `${tool.name}（${mergeStrategyLabel(tool.strategy)}${
@@ -947,8 +956,14 @@ function syncMergeLoadState() {
 
 function syncMergeResetState() {
   const suggested = mergePlan?.suggested;
-  $('#merge-reset').disabled =
+  const splitSuggested = mergePlan?.suggestedSplit;
+  const memoryClean =
     suggested === null || suggested === undefined || $('#merge-result').value === suggested;
+  const splitClean =
+    splitSuggested === null ||
+    splitSuggested === undefined ||
+    $('#merge-split-result').value === splitSuggested;
+  $('#merge-reset').disabled = memoryClean && splitClean;
 }
 
 async function refreshToolSelects() {
@@ -959,14 +974,34 @@ async function refreshToolSelects() {
 
 function paintMergeMeta(result) {
   const entry = result.entry;
+  const split = result.split;
   const blockLabel = MERGE_BLOCK_LABELS[entry.blockStatus] ?? entry.blockStatus;
   const drift = entry.modifiedSinceDeploy ? ' · 与部署记录不一致（手改）' : '';
+  const memory = isMemoryMerge(result);
+  const modeLabel = memory
+    ? result.memory?.mode === 'hook'
+      ? '钩子加拆分文件'
+      : result.memory?.mode === 'inline'
+        ? '内联规则'
+        : '未能判定'
+    : null;
+  const splitLabel = !memory || !split?.path
+    ? ''
+    : split.exists
+      ? `${split.owned ? '工作台生成' : '非工作台生成'}${
+          split.modifiedSinceDeploy ? ' · 与部署记录不一致（手改）' : ''
+        }`
+      : '不存在';
   $('#merge-meta').innerHTML = [
     `<div class="notice">${esc(result.tool.name)} · ${esc(
       mergeStrategyLabel(result.tool.strategy)
     )} · ${esc(mergeEntrySourceLabel(entry))}</div>`,
     `<p>入口：<code>${esc(entry.path)}</code></p>`,
     `<p>当前块：${esc(blockLabel)}${esc(drift)}</p>`,
+    memory ? `<p>记忆模式：${esc(modeLabel)}</p>` : '',
+    memory && split?.path
+      ? `<p>拆分文件：<code>${esc(split.path)}</code>${splitLabel ? ` · ${esc(splitLabel)}` : ''}</p>`
+      : '',
     result.tool.versionCheck?.checked
       ? `<p class="hint">版本：${esc(versionSummary(result.tool))}</p>`
       : '',
@@ -981,6 +1016,13 @@ function paintMergeMeta(result) {
     ['入口文件哈希', entry.fileHash],
     ['当前块哈希', entry.currentBlockHash],
     ['部署记录块哈希', entry.storedBlockHash],
+    ...(memory
+      ? [
+          ['拆分文件当前哈希', split?.currentHash],
+          ['拆分文件部署记录哈希', split?.storedHash],
+          ['拆分文件写入校验哈希', result.expected.splitHash]
+        ]
+      : []),
     ['工作台内容哈希', result.workbench.contentHash],
     ['工作台块哈希', result.workbench.blockHash],
     ['预演入口哈希', result.expected.fileHash],
@@ -1015,10 +1057,14 @@ function paintMergeIssues(result) {
   ].join('');
 }
 
-function mergeValidationHtml(validation) {
+function mergeValidationHtml(validation, memory = false) {
   if (!validation) return '';
   return validation.ok
-    ? '<p class="notice ok">校验通过：仅工作台块正文变化，块外原文保持原样。</p>'
+    ? `<p class="notice ok">校验通过：${
+        memory
+          ? '记忆区块外原文与拆分文件头部保持不变。'
+          : '仅工作台块正文变化，块外原文保持原样。'
+      }</p>`
     : `<div class="notice warn"><strong>校验未通过</strong><ul class="list">${validation.issues
         .map(
           (issue) =>
@@ -1031,12 +1077,19 @@ function renderMergePlan(result) {
   mergePlan = result;
   mergeValidated = null;
   const entry = result.entry;
+  const memory = isMemoryMerge(result);
+  const split = result.split;
 
   $('#merge-existing').value = entry.text ?? '';
   $('#merge-existing').placeholder = mergeEntryPlaceholder(entry);
   $('#merge-workbench').value = result.workbench.content;
   $('#merge-result').value = result.suggested ?? '';
   $('#merge-result').readOnly = result.suggested === null;
+  $('#merge-split-cols').hidden = !memory;
+  $('#merge-split-existing').value = memory ? (split?.text ?? '') : '';
+  $('#merge-split-existing').placeholder = memory ? splitMergePlaceholder(split) : '';
+  $('#merge-split-result').value = result.suggestedSplit ?? '';
+  $('#merge-split-result').readOnly = result.suggestedSplit === null;
   syncMergeResetState();
   $('#merge-validate').disabled = result.suggested === null;
   $('#merge-confirm').checked = false;
@@ -1056,6 +1109,11 @@ function resetMergePage() {
   $('#merge-workbench').value = '';
   $('#merge-result').value = '';
   $('#merge-result').readOnly = false;
+  $('#merge-split-cols').hidden = true;
+  $('#merge-split-existing').value = '';
+  $('#merge-split-existing').placeholder = '';
+  $('#merge-split-result').value = '';
+  $('#merge-split-result').readOnly = false;
   syncMergeResetState();
   $('#merge-validate').disabled = true;
   $('#merge-confirm').checked = false;
@@ -1072,6 +1130,9 @@ function resetMergePage() {
 function resetMergeResult() {
   if (!mergePlan?.suggested) return;
   $('#merge-result').value = mergePlan.suggested;
+  if (mergePlan.suggestedSplit !== null && mergePlan.suggestedSplit !== undefined) {
+    $('#merge-split-result').value = mergePlan.suggestedSplit;
+  }
   mergeValidated = null;
   $('#merge-confirm').checked = false;
   $('#merge-apply').disabled = true;
@@ -1105,29 +1166,46 @@ async function validateMerge() {
   if (!mergePlan) throw new Error('请先加载合并预演');
   const content = $('#merge-result').value;
   if (!content) throw new Error('合并结果为空，请先加载预演或填写内容');
+  const params = { tool: mergePlan.tool.id, content };
+  if (isMemoryMerge(mergePlan)) {
+    const splitText = $('#merge-split-result').value;
+    params.contentSplit = splitText === '' ? null : splitText;
+  }
 
-  const result = await api('merge', { tool: mergePlan.tool.id, content });
+  const result = await api('merge', params);
   mergePlan = result;
   mergeValidated = null;
 
   const entry = result.entry;
   $('#merge-existing').value = entry.text ?? '';
   $('#merge-existing').placeholder = mergeEntryPlaceholder(entry);
+  if (isMemoryMerge(result)) {
+    $('#merge-split-existing').value = result.split?.text ?? '';
+    $('#merge-split-existing').placeholder = splitMergePlaceholder(result.split);
+  }
   $('#merge-result').readOnly = false;
   syncMergeResetState();
   $('#merge-validate').disabled = result.suggested === null;
   $('#merge-result-status').innerHTML = '';
   paintMergeMeta(result);
   paintMergeIssues(result);
-  $('#merge-validation').innerHTML = mergeValidationHtml(result.validation);
+  $('#merge-validation').innerHTML = mergeValidationHtml(
+    result.validation,
+    isMemoryMerge(result)
+  );
 
   if (result.canApply) {
     mergeValidated = {
       content,
       fileHash: result.expected.fileHash,
-      buildHash: result.expected.buildHash
+      buildHash: result.expected.buildHash,
+      splitHash: result.expected.splitHash
     };
-    $('#merge-apply-target').textContent = `写入：${result.tool.name} · ${result.entry.path}。写入前会备份当前入口。`;
+    const splitTarget =
+      isMemoryMerge(result) && result.memory?.mode === 'hook' && result.split?.path
+        ? ` + 拆分文件 ${result.split.path}`
+        : '';
+    $('#merge-apply-target').textContent = `写入：${result.tool.name} · ${result.entry.path}${splitTarget}。写入前会备份当前文件。`;
     $('#merge-confirm').checked = false;
     $('#merge-apply').disabled = true;
     $('#merge-apply-box').hidden = false;
@@ -1153,6 +1231,11 @@ async function applyMerge() {
   const params = { tool: mergePlan.tool.id, content, apply: true };
   if (mergeValidated.fileHash) params.expectedFileHash = mergeValidated.fileHash;
   if (mergeValidated.buildHash) params.expectedBuildHash = mergeValidated.buildHash;
+  if (isMemoryMerge(mergePlan)) {
+    const splitText = $('#merge-split-result').value;
+    params.contentSplit = splitText === '' ? null : splitText;
+    if (mergeValidated.splitHash) params.expectedSplitHash = mergeValidated.splitHash;
+  }
 
   const result = await api('merge', params, true);
   mergePlan = result;
@@ -1164,9 +1247,16 @@ async function applyMerge() {
   const entry = result.entry;
   $('#merge-existing').value = entry.text ?? '';
   $('#merge-existing').placeholder = mergeEntryPlaceholder(entry);
+  if (isMemoryMerge(result)) {
+    $('#merge-split-existing').value = result.split?.text ?? '';
+    $('#merge-split-existing').placeholder = splitMergePlaceholder(result.split);
+  }
   paintMergeMeta(result);
   paintMergeIssues(result);
-  $('#merge-validation').innerHTML = mergeValidationHtml(result.validation);
+  $('#merge-validation').innerHTML = mergeValidationHtml(
+    result.validation,
+    isMemoryMerge(result)
+  );
 
   if (result.applied) {
     $('#merge-result').value = result.merged.content;
@@ -1178,7 +1268,15 @@ async function applyMerge() {
       `<p>备份：${
         result.backup ? `<code>${esc(result.backup)}</code>` : '（原文件不存在，无需备份）'
       }</p>`,
-      `<p>写入后文件哈希：<code>${esc(result.merged.fileHash)}</code></p></div>`
+      `<p>写入后文件哈希：<code>${esc(result.merged.fileHash)}</code></p>`,
+      result.merged.splitHash
+        ? `<p>拆分文件写入后哈希：<code>${esc(result.merged.splitHash)}</code>；备份：${
+            result.merged.splitBackup
+              ? `<code>${esc(result.merged.splitBackup)}</code>`
+              : '（无）'
+          }</p>`
+        : '',
+      '</div>'
     ].join('');
     await loadOverview();
     return;
@@ -3645,6 +3743,7 @@ function bindEvents() {
     $('#merge-apply').disabled = !event.currentTarget.checked;
   });
   $('#merge-result').addEventListener('input', handleMergeEdit);
+  $('#merge-split-result').addEventListener('input', handleMergeEdit);
   $('#merge-tool').addEventListener('change', resetMergePage);
 
   $('#backup-refresh').addEventListener('click', (event) => {

@@ -337,6 +337,18 @@ export function renderMerge(result) {
     `  当前块：${blockLabel[result.entry.blockStatus] ?? result.entry.blockStatus}${
       result.entry.blockReason ? `（${result.entry.blockReason}）` : ''
     }`,
+    result.memory?.mode
+      ? `  记忆模式：${result.memory.mode === 'hook' ? '钩子加拆分文件' : '内联规则'}`
+      : null,
+    result.split?.path
+      ? `  拆分文件：${result.split.path}${
+          result.split.exists
+            ? `（${result.split.owned ? '工作台生成' : '非工作台生成'}${
+                result.split.modifiedSinceDeploy ? '，与部署记录不一致' : ''
+              }）`
+            : '（不存在）'
+        }`
+      : null,
     `  工作台块哈希：${result.workbench.blockHash}`,
     result.entry.currentBlockHash ? `  当前块哈希：${result.entry.currentBlockHash}` : null,
     result.entry.storedBlockHash
@@ -364,10 +376,20 @@ export function renderMerge(result) {
   if (result.merged) {
     lines.push(`  写入后文件哈希：${result.merged.fileHash}`);
     lines.push(`  备份：${result.backup ?? '（原文件不存在，无需备份）'}`);
+    if (result.merged.splitHash) {
+      lines.push(`  写入后拆分文件哈希：${result.merged.splitHash}`);
+      lines.push(`  拆分文件备份：${result.merged.splitBackup ?? '（无）'}`);
+    }
   }
   if (result.dryRun && result.canApply) {
     lines.push('', '  --json 输出中的 suggested 是可编辑的完整合并结果。');
-    lines.push(`  写入：aiwb merge ${result.tool.id} --apply --content-file <路径>`);
+    if (result.memory?.mode === 'hook') {
+      lines.push(
+        `  写入：aiwb merge ${result.tool.id} --apply --content-file <记忆文件结果> --split-content-file <拆分文件结果>`
+      );
+    } else {
+      lines.push(`  写入：aiwb merge ${result.tool.id} --apply --content-file <路径>`);
+    }
   } else if (result.dryRun) {
     lines.push('', '  当前状态下不会写入；按上面的阻止原因处理后重新预演。');
   }

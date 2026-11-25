@@ -20,12 +20,23 @@ export const DEFAULT_MEMORY_BUDGET = Object.freeze({
   blockBudget: 600
 });
 
-const SPLIT_FILE_HEADER = [
+export const SPLIT_FILE_HEADER = [
   '# AI 工作台全局规则',
   '',
   '> 本文件由 AI 工作台自动生成，重新部署会覆盖；请勿手工修改。',
   ''
 ].join('\n');
+
+export const MEMORY_HOOK_PREFIX = 'AI 工作台全局规则已启用，完整规则见：';
+
+/**
+ * 判断拆分文件是否由本工作台生成（只看固定头部，不信任部署记录）。
+ * @param {string|null} text 拆分文件正文
+ * @returns {boolean} 是否为工作台生成的拆分文件
+ */
+export function isWorkbenchSplitFile(text) {
+  return typeof text === 'string' && text.startsWith(SPLIT_FILE_HEADER);
+}
 
 /**
  * 按 UTF-8 解码后的码点计数，与 WorkBuddy 的字符口径一致，不做换行归一。
@@ -82,7 +93,7 @@ export function memorySpec(entry = {}) {
  */
 export function buildMemoryHook(splitFilePath) {
   return [
-    `AI 工作台全局规则已启用，完整规则见：\`${splitFilePath}\``,
+    `${MEMORY_HOOK_PREFIX}\`${splitFilePath}\``,
     '开始任务前必须先读取该文件并遵守其中规则；修改规则请回 AI 工作台重新部署，勿手工修改本区块。'
   ].join('\n');
 }
