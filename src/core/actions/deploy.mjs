@@ -10,6 +10,7 @@ import { planBlockMerge, planSeparateFile } from '../lib/merge-engine.mjs';
 import { recordOperations } from '../lib/operation-log.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { applySkillJunctions, planSkillJunctions } from '../lib/skills-junction.mjs';
+import { applySkillProfile, planSkillProfile } from '../lib/skill-profile.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 import { formatLocalIso } from '../lib/time.mjs';
@@ -44,9 +45,16 @@ export async function run(ctx, params = {}) {
         ctx.repoRoot,
         resolvePath(build.machine.paths['全局工作台'])
       );
-  const targets = selected.map((tool) =>
-    planTarget({ tool, build, stored: state.targets[tool.id] ?? null })
-  );
+  const targets = selected.map((tool) => {
+    const target = planTarget({ tool, build, stored: state.targets[tool.id] ?? null });
+    if (tool.entry.strategy === 'skills-only' && target.action === 'skills-only') {
+      target.profile = planSkillProfile(tool, {
+        repoRoot: ctx.repoRoot,
+        machine: build.machine
+      });
+    }
+    return target;
+  });
   const skillsPlan = planSkillJunctions(ctx.repoRoot, selected);
 
   const result = {
@@ -120,7 +128,22 @@ export async function run(ctx, params = {}) {
       }
 
       if (target.action === 'skills-only') {
-        target.applyStatus = 'skills-only';
+        try {
+          if (target.profile) target.profile = applySkillProfile(target.profile);
+          target.applyStatus = 'skills-only';
+        } catch (error) {
+          failure = {
+            id: target.id,
+            name: target.name,
+            entryPath: target.profile?.path ?? null,
+            error: error.message
+          };
+          if (target.profile) {
+            target.profile.applyStatus = 'failed';
+            target.profile.error = error.message;
+          }
+          target.applyStatus = 'failed';
+        }
         continue;
       }
 
@@ -174,6 +197,10 @@ export async function run(ctx, params = {}) {
       written: targets.filter((target) => target.applyStatus === 'written').length,
       unchanged: targets.filter((target) => target.applyStatus === 'unchanged').length,
       skillsOnly: targets.filter((target) => target.applyStatus === 'skills-only').length,
+      profileCreated: targets.filter((target) => target.profile?.applyStatus === 'created').length,
+      profileUpdated: targets.filter((target) => target.profile?.applyStatus === 'updated').length,
+      profileUnchanged: targets.filter((target) => target.profile?.applyStatus === 'unchanged')
+        .length,
       blocked: versionBlocked,
       skipped: targets.filter((target) => ['skipped', 'aborted'].includes(target.applyStatus))
         .length,
@@ -204,6 +231,23 @@ function deployLogEntries({ targets, global, skills, failure }) {
   const entries = [];
 
   for (const target of targets) {
+    if (target.profile?.applyStatus === 'created' || target.profile?.applyStatus === 'updated') {
+      entries.push({
+        action: 'deploy-profile',
+        tool: target.id,
+        target: target.profile.path,
+        result: target.profile.applyStatus
+      });
+    } else if (target.profile?.applyStatus === 'failed') {
+      entries.push({
+        action: 'deploy-profile',
+        tool: target.id,
+        target: target.profile.path,
+        result: 'failed',
+        detail: { error: target.profile.error ?? '本机引导文件写入失败' }
+      });
+    }
+
     if (target.applyStatus === 'written') {
       entries.push({
         action: 'deploy',

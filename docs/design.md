@@ -19,10 +19,10 @@
 ## v0.20 豆包工作 skills-only 接入（2026-11-28）
 
 - 豆包工作 2.38.17 没有用户级文件入口：客户端对话框文案写明“在主要工作目录里查找 `AGENTS.md`、`config.toml` 和技能文件”，任务参数里的 `workspace` 就是主要工作目录，`readAgentsMd({ projectDir })` 只读该目录 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`（`/alice/generaltask/memory/get_agentsmd`、`/set_agentsmd`），上限 1 万字符并做安全审核，作用于该账号下所有工作模式任务。它是服务端账号记忆，不是本地 `MEMORY.md`，因此不能像 WorkBuddy 那样按本地文件做 `memory-block` 注入；工作台不写，也不把它算作可部署入口。因此不为它伪造用户级 `AGENTS.md`，规则正确路径是项目挂载：`attach` 在项目根写 `AGENTS.md`，进入该项目时由客户端加载。
-- 目标注册表新增 `doubao-work`，`entry.strategy: "skills-only"`：不解析、不写入用户级入口，只登记技能目录 `.user_skills`。配置根为 `~/AppData/Local/DoubaoWork/User Data/Default/.doubaowork/agent_mode/workspace`（默认 LOCALAPPDATA 位置；非默认位置用 `tools.doubao-work.configRoot` 覆盖），本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）`[实测]`；junction 加载 `[待实测]`。内置 `.skills` 由客户端管理，不写入。
-- 新增 `entry.strategy: "skills-only"` 的注册表语义：`entry.path` 可选且禁止配置，`entry.accountDir` 禁止；必须登记 `skillsDir`；`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。`deploy` 预演记为 `skills-only`，状态单列“仅技能”，`summary.skillsOnly` 一并输出；`merge` 与 `backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 只移除技能 junction 与部署记录。
+- 目标注册表新增 `doubao-work`，`entry.strategy: "skills-only"`：不解析、不写入用户级入口，只登记技能目录 `.user_skills`。配置根为 `~/AppData/Local/DoubaoWork/User Data/Default/.doubaowork/agent_mode/workspace`（默认 LOCALAPPDATA 位置；非默认位置用 `tools.doubao-work.configRoot` 覆盖），本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）`[实测]`；junction 加载 `[待实测]`。部署在配置根 `.aiwb/profile.md` 写本机引导文件，只含仓库、机器档案、全局工作台三个路径指针，技能先读它再读全局入口；不复制机器档案正文，不依赖豆包账号级设置。内置 `.skills` 由客户端管理，不写入。
+- 新增 `entry.strategy: "skills-only"` 的注册表语义：`entry.path` 可选且禁止配置，`entry.accountDir` 禁止；必须登记 `skillsDir`；`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。`deploy` 预演记为 `skills-only` 并单列本机引导文件动作，状态单列“仅技能”，`summary.skillsOnly` 一并输出；`merge` 与 `backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 移除技能 junction、本机引导文件与部署记录。
 - 版本探测读安装目录 `app/manifest.json` 的 `version`；安装目录不在默认位置时，通过机器档案 `env.AIWB_DOUBAO_WORK_HOME` 指向安装根 `[实测]`。
-- 测试新增 skills-only 解析、入口路径拒绝、缺少技能目录拒绝，并把集成测试的目标数量改为从注册表推导，避免以后新增工具再改写死数字。
+- 测试新增 skills-only 解析、入口路径拒绝、缺少技能目录拒绝、本机引导文件创建/幂等/冲突保护/卸载清理，并把集成测试的目标数量改为从注册表推导，避免以后新增工具再改写死数字。
 
 ## v0.19 WorkBuddy 账号级记忆路径（2026-11-03）
 

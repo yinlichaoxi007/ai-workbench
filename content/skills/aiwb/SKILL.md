@@ -17,12 +17,13 @@ builtin: true
 
 ## 先读
 
-1. 工作台仓库根目录的 `AGENTS.md`：维护边界、首次初始化契约与验证要求。
-2. `docs/onboarding.md`：首次初始化的开场讲解、待办清单、分组确认、部署后指导与失败处理。
-3. `docs/maintenance.md`：日常操作和当前未实现能力。
-4. `content/rules/00-index.md`：规则索引和生效顺序。
+1. 本机引导文件：以本技能目录为基准读取 `../../.aiwb/profile.md`（即 `skillsDir` 上一级配置根下的 `.aiwb/profile.md`）。存在时按其中的“仓库”“机器档案”“全局工作台”路径读取；不存在时再看当前工具全局入口的“工作台索引”。该文件只存路径指针，不是用户级规则入口，不含规则正文、账号或令牌。
+2. 工作台仓库根目录的 `AGENTS.md`：维护边界、首次初始化契约与验证要求。
+3. `docs/onboarding.md`：首次初始化的开场讲解、待办清单、分组确认、部署后指导与失败处理。
+4. `docs/maintenance.md`：日常操作和当前未实现能力。
+5. `content/rules/00-index.md`：规则索引和生效顺序。
 
-仓库位置见当前全局入口的“工作台索引”；不要凭记忆猜路径。
+仓库位置优先取本机引导文件或当前全局入口的“工作台索引”；不要凭记忆猜路径。
 
 ## 常用操作
 
@@ -35,7 +36,7 @@ builtin: true
 - 部署预演：`aiwb deploy --dry-run`，或在 GUI 部署页点“预演”；预演只读。
 - 部署执行：`aiwb deploy --apply`，或在 GUI 部署页勾选确认后点“执行部署”；先看预演，确认后再写。入口写入后会创建或复用各工具的技能 junction。
 - 记忆注入：WorkBuddy 用户级向账号记忆文件 `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` 顶部写入 `USER-GLOBAL-RULES:BEGIN/END` 标记区块，区块外记忆保持原样。账号目录按 `~/.workbuddy/storage/skeleton/account-snapshot.json` 动态解析；快照缺失、非法、超过 4096 字节或保存超过 30 天时解析回落到设备根 `~/.workbuddy/MEMORY.md`，但工作台不写入设备根，部署按需人工阻止（已有账号目录视为疑似已登出，否则视为未检测到登录），先启动 WorkBuddy 登录再部署。旧版本写在设备根的区块需先 `uninstall --tool workbuddy` 清理，再部署到账号目录。区块与全文合计在目标线内才内联；超过目标线只留钩子，正文写 `memory/ai-workbench-global-rules.md`；超过注入上限时置顶钩子仍写入并警告。入口保持原 BOM 与换行，拆分文件固定 UTF-8 无 BOM + LF，字符数按码点计算。部署预演与 `doctor` 另列不含空白字符、文件字节与字数估算，供和编辑器或工具显示对照，预算判断仍按含空白字符。`doctor` 的“记忆注入”检查会报告入口文件超过注入上限，按提示精简区块外旧记忆即可，不影响部署。部署后开新会话问“当前生效的自定义指令有哪些”，能复述才算成功。
-- 无用户级文件入口：豆包工作只在“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件；应用内另有账号级「个性化 / 工作任务偏好指令」（账号级 `AGENTS.md`，走客户端服务端接口，不是本地文件，不能按 WorkBuddy 的 `MEMORY.md` 注入），工作台不写。此类目标用 `entry.strategy: "skills-only"`：不写用户级文件入口，只把技能 junction 装到 `.user_skills`；规则必须通过 `attach` 写项目根 `AGENTS.md` 后进入该项目生效。部署预演记为“仅技能”，状态单列“仅技能”，`merge`/`backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 只移除技能 junction 与部署记录。不要往工具配置根伪造 `AGENTS.md`。
+- 无用户级文件入口：豆包工作只在“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件；应用内另有账号级「个性化 / 工作任务偏好指令」（账号级 `AGENTS.md`，走客户端服务端接口，不是本地文件，不能按 WorkBuddy 的 `MEMORY.md` 注入），工作台不写。此类目标用 `entry.strategy: "skills-only"`：不写用户级文件入口，只把技能 junction 装到 `.user_skills`，并在配置根的 `.aiwb/profile.md` 写本机引导文件（仓库、机器档案、全局工作台三个路径指针），由技能自己读取；规则必须通过 `attach` 写项目根 `AGENTS.md` 后进入该项目生效。部署预演记为“仅技能”并单列本机引导文件，状态单列“仅技能”，`merge`/`backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 移除技能 junction、本机引导文件与部署记录。不要往工具配置根伪造 `AGENTS.md`。
 - 手工合并：`aiwb merge <工具 id>` 先预演，按 `--json` 的 `suggested` 编辑工作台块内正文；写入前保存为文件并运行 `aiwb merge <工具 id> --apply --content-file <路径>`，确认后再执行。块外原文不能改，GUI 合并页提供同一流程。目标填写了版本要求且核对未通过时，合并会被阻止。记忆注入与 skills-only 目标不支持手工合并，需改 `content/rules/` 后重新部署。
 - 卸载入口：`aiwb uninstall [--tool <id>]` 先预演，确认后加 `--apply`；不带 `--tool` 会处理全部工具并移除全局脚本 junction。
 - 扫描项目：`aiwb scan` 列出机器档案“项目父级”与“项目清单”中的项目及挂载状态；只读。

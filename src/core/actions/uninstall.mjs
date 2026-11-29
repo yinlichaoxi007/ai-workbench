@@ -11,6 +11,10 @@ import { loadMachine } from '../lib/machine.mjs';
 import { findBlock, removeBlock } from '../lib/merge-engine.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { listSkills } from '../lib/skills-index.mjs';
+import {
+  applySkillProfileRemoval,
+  planSkillProfileRemoval
+} from '../lib/skill-profile.mjs';
 import { skillSourceDirs } from '../lib/skill-sources.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
@@ -129,6 +133,14 @@ function uninstallLogEntries(targets, applied) {
       target: '技能 junction',
       result: 'removed',
       detail: { removed: applied.skills.summary.removed }
+    });
+  }
+  if (applied.skills?.summary?.profileRemoved > 0) {
+    entries.push({
+      action: 'uninstall-profile',
+      target: '本机引导文件',
+      result: 'removed',
+      detail: { removed: applied.skills.summary.profileRemoved }
     });
   }
   if (applied.skills?.summary?.failed > 0) {
@@ -351,7 +363,13 @@ function planSkillsRemoval(repoRoot, tools) {
     dir: skill.dir,
     scope: skill.scope
   }));
-  const toolPlans = tools.map((tool) => planToolSkills(tool, skills));
+  const toolPlans = tools.map((tool) => {
+    const plan = planToolSkills(tool, skills);
+    return {
+      ...plan,
+      profile: tool.entry.strategy === 'skills-only' ? planSkillProfileRemoval(tool) : null
+    };
+  });
   const links = toolPlans.flatMap((tool) => tool.links);
   const toolConflicts = toolPlans.filter((tool) => tool.action === 'conflict').length;
 
@@ -369,6 +387,9 @@ function planSkillsRemoval(repoRoot, tools) {
       removed: 0,
       conflict: links.filter((link) => link.action === 'conflict').length + toolConflicts,
       absent: links.filter((link) => link.action === 'absent').length,
+      profileRemove: toolPlans.filter((tool) => tool.profile?.action === 'remove').length,
+      profileRemoved: 0,
+      profileConflict: toolPlans.filter((tool) => tool.profile?.action === 'conflict').length,
       failed: 0
     },
     ok: toolConflicts === 0 && links.every((link) => link.action !== 'conflict'),
@@ -665,6 +686,7 @@ function applySkillsRemoval(plan) {
 
   let removed = 0;
   let failed = 0;
+  let profileRemoved = 0;
   for (const tool of result.tools) {
     let toolFailed = 0;
     let toolRemoved = 0;
@@ -687,6 +709,21 @@ function applySkillsRemoval(plan) {
       }
     }
 
+    try {
+      tool.profile = applySkillProfileRemoval(tool.profile);
+      if (tool.profile?.applyStatus === 'removed') {
+        profileRemoved += 1;
+        toolRemoved += 1;
+      }
+    } catch (error) {
+      if (tool.profile) {
+        tool.profile.applyStatus = 'failed';
+        tool.profile.error = error.message;
+      }
+      toolFailed += 1;
+      failed += 1;
+    }
+
     if (toolFailed > 0) tool.applyStatus = 'failed';
     else if (toolRemoved > 0) tool.applyStatus = 'removed';
     else tool.applyStatus = 'skipped';
@@ -695,7 +732,8 @@ function applySkillsRemoval(plan) {
   result.summary = {
     ...result.summary,
     removed,
-    failed
+    failed,
+    profileRemoved
   };
   result.ok = plan.ok && failed === 0;
   return result;
@@ -759,6 +797,9 @@ function summarize(targets, skills, global) {
     skillsRemoved: skills.summary.removed,
     skillsConflict: skills.summary.conflict,
     skillsFailed: skills.summary.failed,
+    profileRemove: skills.summary.profileRemove ?? 0,
+    profileRemoved: skills.summary.profileRemoved ?? 0,
+    profileConflict: skills.summary.profileConflict ?? 0,
     globalRemove: global?.status === 'remove-junction' ? 1 : 0,
     globalRemoved: global?.applyStatus === 'removed' ? 1 : 0
   };
@@ -781,6 +822,7 @@ function fingerprint(targets, skills, global) {
     skills: skills.tools.map((tool) => [
       tool.id,
       tool.action,
+      tool.profile ? [tool.profile.path, tool.profile.action] : null,
       tool.links.map((link) => [link.skill, link.action, link.currentTarget])
     ]),
     global: global

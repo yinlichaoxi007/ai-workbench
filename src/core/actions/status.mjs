@@ -7,6 +7,7 @@ import { loadMachine } from '../lib/machine.mjs';
 import { findBlock } from '../lib/merge-engine.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { readState } from '../lib/state.mjs';
+import { inspectSkillProfile } from '../lib/skill-profile.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 
 /**
@@ -112,6 +113,7 @@ function statusForTool(tool, state, manifest, buildError) {
     version: tool.version ?? null,
     detectedVersion: tool.detectedVersion ?? null,
     versionCheck: tool.versionCheck ?? null,
+    skillProfile: tool.entry.strategy === 'skills-only' ? inspectSkillProfile(tool) : null,
     recorded: Boolean(stored),
     deployedContentHash: stored?.contentHash ?? null
   };
@@ -122,11 +124,21 @@ function statusForTool(tool, state, manifest, buildError) {
     return { ...base, state: 'version-blocked', label: versionLabel(tool.versionCheck) };
   }
   if (tool.entry.strategy === 'skills-only') {
+    const profile = base.skillProfile;
+    const label = !profile?.exists
+      ? '仅技能（引导缺失）'
+      : profile.managed
+        ? '仅技能'
+        : '仅技能（引导冲突）';
     return {
       ...base,
       state: 'skills-only',
-      label: '仅技能',
-      reason: '没有用户级文件入口；规则通过项目挂载，部署只管理技能 junction'
+      label,
+      reason: !profile?.exists
+        ? '没有用户级文件入口；本机引导文件缺失，运行 aiwb deploy --apply'
+        : profile.managed
+          ? '没有用户级文件入口；规则通过项目挂载，本机引导文件已就位'
+          : '本机引导文件不是工作台生成，将保留原文件'
     };
   }
   if (!fs.existsSync(tool.entryPath)) {

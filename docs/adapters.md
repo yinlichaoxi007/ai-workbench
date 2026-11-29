@@ -11,7 +11,7 @@
 | CodeBuddy CN | `~/.codebuddy` | `rules/00-ai-workbench.mdc` | 不存在 | 不存在 | 是 |
 | QwenWork CN | `~/.qwenworkcn` | `awareness/main/AGENTS.md` | 不存在 | 存在 | 是 |
 | WorkBuddy | `~/.workbuddy` | `user-<uid>-<企业或个人>/MEMORY.md` + `memory/ai-workbench-global-rules.md`（未绑定回落设备根 `MEMORY.md`） | 存在 | 存在 | 是（记忆注入） |
-| 豆包工作 | `%LOCALAPPDATA%\DoubaoWork\User Data\Default\.doubaowork\agent_mode\workspace` | 无用户级文件入口；账号级「个性化 / 工作任务偏好指令」；项目根 `AGENTS.md` | 无本地文件入口；账号级指令由客户端保存 | `.user_skills` 存在 | 是（仅技能） |
+| 豆包工作 | `%LOCALAPPDATA%\DoubaoWork\User Data\Default\.doubaowork\agent_mode\workspace` | 无用户级文件入口；账号级「个性化 / 工作任务偏好指令」；项目根 `AGENTS.md` | 无本地文件入口；账号级指令由客户端保存 | `.user_skills` 存在，含本机引导文件 | 是（仅技能） |
 | Claude Code | `~/.claude` | `CLAUDE.md` | 不存在 | 不存在 | 否（预留） |
 | Codex CLI | `~/.codex` | `AGENTS.md` | 配置根不存在 | 不存在 | 否（预留） |
 
@@ -22,7 +22,7 @@
 - QwenWork 用户级入口由应用启动时加载 `awareness/main/AGENTS.md`，应用包内路径与初始化模板均已确认；配置根下的 `AGENTS.md`、`rules.md` 不自动加载 `[实测]`，加载行为待新会话抽检。
 - WorkBuddy 用户级只自动加载 `MEMORY.md`、`SOUL.md`、`IDENTITY.md`、`USER.md` 等人设/记忆文件，AGENTS.md 仅项目级支持 `[实测]`。用户级记忆实际位于账号目录 `user-<uid>-<企业或个人>/MEMORY.md`（应用包内账号目录规则与运行日志均已确认）；工作台从 `storage/skeleton/account-snapshot.json` 的 `primary` 读取 `uid` 与 `enterpriseId` 动态生成路径，不硬编码账号标识。快照缺失、结构非法、超过 4096 字节或保存超过 30 天时，应用视为未绑定并回落到设备根 `MEMORY.md`；工作台同步回落解析结果但不再写入设备根，而是把该目标标记为需人工并阻止部署，按配置根下有无账号目录区分“疑似已登出”与“未检测到已登录账号”，先登录 WorkBuddy 再部署，确认要固定入口时用 `tools.workbuddy.entryPath` 显式覆盖。工作台在解析出的记忆文件写入 `USER-GLOBAL-RULES` 标记区块：区块与现有记忆共享每会话约 4000 字符注入额度，超出时只保留指向拆分文件的钩子 `[实测]`；写入保持原文件无 BOM 与 LF 形态，完整规则放 `memory/ai-workbench-global-rules.md`。
 - Qoder 用户级 `AGENTS.md`、CodeBuddy `.mdc`、Claude/Codex 路径：官方文档或社区资料，尚未在本机验证加载。
-- 豆包工作只在“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件：客户端对话框文案与 `readAgentsMd({projectDir})` 调用均已确认，没有用户级**文件**入口 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`，对应 `POST /alice/generaltask/memory/get_agentsmd` 与 `/set_agentsmd`；编辑器上限 10000 字符，保存做安全审核，文案为“为此账号下的所有工作任务向豆包提供额外说明和上下文”`[实测 UI 文案与代码]`。它作用于该账号下所有工作模式任务，但**是服务端账号记忆，不是本地文件**；本地只看到 `.sessions/<会话 id>/memory/MEMORY.md`（当前均为 0 字节，按路径是会话级），不是账号级指令。工作台不写入，也不能按 WorkBuddy 的 `MEMORY.md` 做 `memory-block` 注入。本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）；junction 加载待新会话实测。内置技能在 `.skills`，由客户端管理，工作台不写入。
+- 豆包工作只在“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件：客户端对话框文案与 `readAgentsMd({projectDir})` 调用均已确认，没有用户级**文件**入口 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`，对应 `POST /alice/generaltask/memory/get_agentsmd` 与 `/set_agentsmd`；编辑器上限 10000 字符，保存做安全审核，文案为“为此账号下的所有工作任务向豆包提供额外说明和上下文”`[实测 UI 文案与代码]`。它作用于该账号下所有工作模式任务，但**是服务端账号记忆，不是本地文件**；本地只看到 `.sessions/<会话 id>/memory/MEMORY.md`（当前均为 0 字节，按路径是会话级），不是账号级指令。工作台不写入，也不能按 WorkBuddy 的 `MEMORY.md` 做 `memory-block` 注入。本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）；部署同时写配置根 `.aiwb/profile.md` 本机引导文件，技能据此定位仓库、机器档案与全局工作台，不需要豆包自动加载用户级规则。junction 与引导文件加载待新会话实测。内置技能在 `.skills`，由客户端管理，工作台不写入。
 - Qoder/Trae/CodeBuddy 技能目录当前不存在；以后接入技能时由部署流程创建或报告，不要把“目录不存在”当成“不支持”。
 
 ## 版本探测
@@ -53,7 +53,7 @@
 | CodeBuddy CN | `separate-file` | 新增独立 `.mdc`，带 frontmatter |
 | QwenWork CN | `block-append` | 写 `~/.qwenworkcn/awareness/main/AGENTS.md`，不加备选 |
 | WorkBuddy | `memory-block` | 在账号记忆文件顶部写入 `USER-GLOBAL-RULES` 区块；快照失效时不写设备根，目标按需人工阻止，先登录再部署；区块加现有记忆超出预算时只写钩子，正文写 `memory/ai-workbench-global-rules.md`；不支持手工合并 |
-| 豆包工作 | `skills-only` | 不写用户级文件入口（账号级「个性化 / 工作任务偏好指令」由客户端保存并做安全审核）；只部署 `.user_skills` 技能 junction。规则通过项目挂载写入项目根 `AGENTS.md`，进入豆包工作时生效 |
+| 豆包工作 | `skills-only` | 不写用户级文件入口（账号级「个性化 / 工作任务偏好指令」由客户端保存并做安全审核）；部署 `.user_skills` 技能 junction，并写 `.aiwb/profile.md` 本机引导文件供技能定位仓库、机器档案与全局工作台。规则通过项目挂载写入项目根 `AGENTS.md`，进入豆包工作时生效 |
 | Claude Code | `block-append` | 预留；确认安装并启用后再部署 |
 | Codex CLI | `block-append` | 预留；确认安装并启用后再部署 |
 
@@ -70,7 +70,8 @@
 - 不写 `entry.path`，也不能配置 `entry.accountDir`；写了会阻止加载。
 - 必须登记 `skillsDir`，否则目标无法提供任何能力，注册表校验会拒绝。
 - `skillsDir` 支持 `{configRoot}` 占位符，便于配置根覆盖后同步技能路径。
-- 部署预演记为 `skills-only`，状态记为“仅技能”；`merge` 与 `backup restore` 明确拒绝，`backup create` 跳过，`uninstall` 只移除技能 junction 与部署记录。
+- 部署预演记为 `skills-only` 并单列本机引导文件动作，状态记为“仅技能”；`merge` 与 `backup restore` 明确拒绝，`backup create` 跳过，`uninstall` 移除技能 junction、本机引导文件与部署记录。
+- 本机引导文件固定在配置根 `.aiwb/profile.md`，只写“仓库”“机器档案”“全局工作台”三个路径指针，不复制机器档案正文、规则正文、账号或令牌；技能读取顺序为引导文件 → 全局入口工作台索引 → 询问用户。
 - 注意区分“本地记忆文件”和“账号级记忆接口”：WorkBuddy 的 `MEMORY.md` 是本地文件，可用 `memory-block` 注入；豆包工作的账号级 `AGENTS.md` 走 `/alice/generaltask/memory/*` 服务端接口，没有本地文件，不能照搬 WorkBuddy 的注入方式。
 - 规则入口由 `attach` 写入项目根 `AGENTS.md`；不要在工具配置根伪造用户级 `AGENTS.md`。客户端若有账号级“自定义指令 / 个性化”编辑框但没有文件路径，也不要尝试写本地文件绕过它。
 
@@ -98,7 +99,7 @@
 | 待补 | QwenWork CN | `awareness/main/AGENTS.md` 加载 | 路径已确认，加载待实测 | 部署后新会话抽检 |
 | 待补 | WorkBuddy | 用户记忆区块注入 | 沙箱已覆盖设备根与账号目录两种路径；账号目录真实写入与新会话复述待验证 | 部署后新会话问“当前生效的自定义指令有哪些”，能复述即成功 |
 | 待补 | WorkBuddy | 项目级 AGENTS.md 加载 | 项目级入口可用 | 项目挂载后新会话抽检 |
-| 待补 | 豆包工作 | `.user_skills` 技能 junction 加载 | 目录已被客户端扫描；junction 待实测 | 部署后在新会话查看技能列表 |
+| 待补 | 豆包工作 | `.user_skills` 技能 junction 与本机引导文件加载 | 目录已被客户端扫描；junction 与 `.aiwb/profile.md` 待实测 | 部署后在新会话查看技能列表，并让 `aiwb` 技能报告本机仓库路径 |
 | 待补 | 豆包工作 | 项目根 AGENTS.md 加载 | 客户端确认按主要工作目录读取 | 项目挂载后新会话抽检 |
 | 待补 | 各已安装工具 | `skills/<name>` junction 加载 | 待实测 | 首次 `deploy --apply` 后抽检 |
 

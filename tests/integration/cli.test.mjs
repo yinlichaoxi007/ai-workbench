@@ -162,6 +162,9 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   assert.ok(doubao);
   assert.equal(doubao.action, 'skills-only');
   assert.equal(doubao.entryPath, null);
+  assert.ok(doubao.profile);
+  assert.ok(['create', 'update', 'unchanged', 'conflict'].includes(doubao.profile.action));
+  assert.ok(doubao.profile.path.endsWith(path.join('.aiwb', 'profile.md')));
   assert.ok(
     qoder.deployedContentHash === null || /^sha256:[0-9a-f]{64}$/.test(qoder.deployedContentHash)
   );
@@ -245,6 +248,65 @@ test('deploy --apply 新建入口并安装全局工作台，重复执行幂等',
   const statusData = JSON.parse(status.stdout);
   assert.equal(statusData.targets.find((target) => target.id === 'qoder-cn').state, 'ok');
   assert.equal(statusData.global.state, 'ok');
+});
+
+test('deploy --apply 为 skills-only 目标写本机引导文件，重复执行幂等，卸载可清理', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const doubaoRoot = path.join(
+    sandbox.home,
+    'AppData',
+    'Local',
+    'DoubaoWork',
+    'User Data',
+    'Default',
+    '.doubaowork',
+    'agent_mode',
+    'workspace'
+  );
+  const skillsDir = path.join(doubaoRoot, '.user_skills');
+  fs.mkdirSync(skillsDir, { recursive: true });
+  const profilePath = path.join(doubaoRoot, '.aiwb', 'profile.md');
+
+  const first = runSandboxCli(sandbox, ['deploy', '--apply', '--tool', 'doubao-work', '--json']);
+  assert.equal(first.status, 0, first.stderr);
+  const data = JSON.parse(first.stdout);
+  assert.equal(data.apply.ok, true);
+  assert.equal(data.apply.skillsOnly, 1);
+  assert.equal(data.apply.profileCreated, 1);
+  const doubao = data.targets.find((target) => target.id === 'doubao-work');
+  assert.equal(doubao.action, 'skills-only');
+  assert.equal(doubao.profile.action, 'create');
+  assert.equal(doubao.profile.applyStatus, 'created');
+  assert.equal(doubao.profile.path, profilePath);
+
+  const text = fs.readFileSync(profilePath, 'utf8');
+  assert.match(text, /仓库：/);
+  assert.match(text, /机器档案：/);
+  assert.match(text, /全局工作台：/);
+  for (const name of ['aiwb', 'work-summary']) {
+    const link = path.join(skillsDir, name);
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true, name);
+    assert.equal(
+      path.resolve(fs.realpathSync(link)),
+      path.resolve(fs.realpathSync(path.join(sandbox.repo, 'content', 'skills', name)))
+    );
+  }
+
+  const second = runSandboxCli(sandbox, ['deploy', '--apply', '--tool', 'doubao-work', '--json']);
+  assert.equal(second.status, 0, second.stderr);
+  const again = JSON.parse(second.stdout);
+  assert.equal(again.apply.ok, true);
+  assert.equal(again.apply.profileUnchanged, 1);
+  assert.equal(fs.readFileSync(profilePath, 'utf8'), text);
+
+  const uninstall = runSandboxCli(sandbox, ['uninstall', '--tool', 'doubao-work', '--apply', '--json']);
+  assert.equal(uninstall.status, 0, uninstall.stderr);
+  const removed = JSON.parse(uninstall.stdout);
+  assert.equal(removed.apply.ok, true);
+  assert.equal(removed.skills.summary.profileRemoved, 1);
+  assert.equal(fs.existsSync(profilePath), false);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'aiwb')), false);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'work-summary')), false);
 });
 
 test('deploy --apply 追加到已有入口并写前备份，手改块后停止写入', machineSkip, (t) => {

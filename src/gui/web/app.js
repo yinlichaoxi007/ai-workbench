@@ -39,6 +39,17 @@ const ACTION_LABELS = {
   'version-blocked': '版本阻止'
 };
 
+const PROFILE_LABELS = {
+  create: '新建',
+  update: '更新',
+  created: '已创建',
+  updated: '已更新',
+  unchanged: '无变化',
+  conflict: '冲突',
+  blocked: '受阻',
+  failed: '失败'
+};
+
 const APPLY_LABELS = {
   written: '已写入',
   created: '已创建',
@@ -754,6 +765,7 @@ function renderDeployPlan(result) {
       result.skills,
       false
     )}</section>`,
+    renderSkillProfiles(result.targets, false),
     manualHtml
   ].join('');
 }
@@ -774,7 +786,13 @@ function renderDeployApplied(result) {
 
   const summary = `写入 ${apply.written ?? 0}，无变化 ${apply.unchanged ?? 0}，仅技能 ${
     apply.skillsOnly ?? 0
-  }，版本阻止 ${apply.blocked ?? 0}，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}`;
+  }，版本阻止 ${apply.blocked ?? 0}，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}${
+    typeof apply.profileCreated === 'number' || typeof apply.profileUpdated === 'number'
+      ? `；本机引导 新建 ${apply.profileCreated ?? 0}，更新 ${apply.profileUpdated ?? 0}，无变化 ${
+          apply.profileUnchanged ?? 0
+        }`
+      : ''
+  }`;
   const failure = apply.failure
     ? `<p class="notice warn">失败：${esc(apply.failure.name)}：${esc(apply.failure.error)}</p>`
     : '';
@@ -804,8 +822,34 @@ function renderDeployApplied(result) {
     `<section id="deploy-skills"><h2>技能 junction</h2>${renderSkills(
       result.skills,
       true
-    )}</section>`
+    )}</section>`,
+    renderSkillProfiles(result.targets, true)
   ].join('');
+}
+
+function renderSkillProfiles(targets, applied) {
+  const profiles = targets.filter((target) => target.profile);
+  if (profiles.length === 0) return '';
+
+  const rows = profiles.map((target) => {
+    const status = applied
+      ? target.profile.applyStatus ?? target.profile.action
+      : target.profile.action;
+    return {
+      id: `deploy-profile-${target.id}`,
+      cells: [
+        esc(target.name),
+        esc(PROFILE_LABELS[status] ?? status ?? ''),
+        `<code>${esc(target.profile.path)}</code>`,
+        esc(target.profile.reason ?? '')
+      ]
+    };
+  });
+
+  return `<section id="deploy-profiles"><h2>本机引导文件</h2><div class="table-wrap">${table(
+    ['工具', '动作', '路径', '说明'],
+    rows
+  )}</div></section>`;
 }
 
 function renderBackupList(result) {

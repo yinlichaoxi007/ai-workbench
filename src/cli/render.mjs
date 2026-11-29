@@ -273,6 +273,7 @@ export function renderDeploy(result) {
   lines.push('', table(headers, rows), '');
   lines.push(...renderSkills(result.skills, showApply), '');
   lines.push(...renderMemoryTargets(result.targets));
+  lines.push(...renderSkillProfiles(result.targets));
 
   if (showApply) {
     if (result.apply?.failure) {
@@ -284,6 +285,14 @@ export function renderDeploy(result) {
       lines.push(
         `写入 ${result.apply.written}，无变化 ${result.apply.unchanged}，仅技能 ${result.apply.skillsOnly ?? 0}，版本阻止 ${result.apply.blocked ?? 0}，跳过 ${result.apply.skipped}，失败 ${result.apply.failed}`
       );
+      if (
+        typeof result.apply.profileCreated === 'number' ||
+        typeof result.apply.profileUpdated === 'number'
+      ) {
+        lines.push(
+          `本机引导：新建 ${result.apply.profileCreated ?? 0}，更新 ${result.apply.profileUpdated ?? 0}，无变化 ${result.apply.profileUnchanged ?? 0}`
+        );
+      }
     }
   } else {
     lines.push(`汇总：${summaryLabel(result.summary)}`);
@@ -329,6 +338,24 @@ function renderMemoryTargets(targets) {
       );
     }
     for (const warning of target.warnings ?? []) {
+      lines.push(`    提醒：${warning}`);
+    }
+  }
+  return lines;
+}
+
+function renderSkillProfiles(targets) {
+  const profiles = targets.filter((target) => target.profile);
+  if (profiles.length === 0) return [];
+
+  const lines = ['', '本机引导文件：'];
+  for (const target of profiles) {
+    const status = target.profile.applyStatus ?? target.profile.action;
+    const note = target.profile.reason ? `，${target.profile.reason}` : '';
+    lines.push(
+      `  ${target.name}：${profileStatusLabel(status)} ${target.profile.path}${note}`
+    );
+    for (const warning of target.profile.warnings ?? []) {
       lines.push(`    提醒：${warning}`);
     }
   }
@@ -1291,6 +1318,21 @@ function globalActionLabel(action) {
       unchanged: '[无变化]',
       conflict: '[冲突]'
     }[action] ?? `[${action}]`
+  );
+}
+
+function profileStatusLabel(status) {
+  return (
+    {
+      create: '[新建]',
+      update: '[更新]',
+      created: '[已创建]',
+      updated: '[已更新]',
+      unchanged: '[无变化]',
+      conflict: '[冲突]',
+      blocked: '[受阻]',
+      failed: '[失败]'
+    }[status] ?? `[${status}]`
   );
 }
 
