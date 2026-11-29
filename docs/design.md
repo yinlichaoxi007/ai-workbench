@@ -1,10 +1,10 @@
 # AI 工作台：多 AI 工具通用规则与技能分发 —— 设计与落地要点
 
-- 文档版本：v0.19（WorkBuddy 账号级记忆路径）
-- 日期：2026-11-03
+- 文档版本：v0.20（豆包工作 skills-only 接入）
+- 日期：2026-11-28
 - 真源仓库：`<仓库路径>`
 - 适用机器：<主机名>（Windows 10 x64）
-- 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN 与 WorkBuddy 执行过 apply**
+- 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、豆包工作技能接入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN 与 WorkBuddy 执行过 apply**
 
 结论强度标注：
 
@@ -15,6 +15,14 @@
 | `[待实测]` | 部署阶段必须逐项验证，不能当成既成事实 |
 | `[待确认]` | 需要用户拍板 |
 | `[不做]` | 明确排除 |
+
+## v0.20 豆包工作 skills-only 接入（2026-11-28）
+
+- 豆包工作 2.38.17 没有用户级文件入口：客户端对话框文案写明“在主要工作目录里查找 `AGENTS.md`、`config.toml` 和技能文件”，任务参数里的 `workspace` 就是主要工作目录，`readAgentsMd({ projectDir })` 只读该目录 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`（`/alice/generaltask/memory/get_agentsmd`、`/set_agentsmd`），上限 1 万字符并做安全审核，作用于该账号下所有工作模式任务。它是服务端账号记忆，不是本地 `MEMORY.md`，因此不能像 WorkBuddy 那样按本地文件做 `memory-block` 注入；工作台不写，也不把它算作可部署入口。因此不为它伪造用户级 `AGENTS.md`，规则正确路径是项目挂载：`attach` 在项目根写 `AGENTS.md`，进入该项目时由客户端加载。
+- 目标注册表新增 `doubao-work`，`entry.strategy: "skills-only"`：不解析、不写入用户级入口，只登记技能目录 `.user_skills`。配置根为 `~/AppData/Local/DoubaoWork/User Data/Default/.doubaowork/agent_mode/workspace`（默认 LOCALAPPDATA 位置；非默认位置用 `tools.doubao-work.configRoot` 覆盖），本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）`[实测]`；junction 加载 `[待实测]`。内置 `.skills` 由客户端管理，不写入。
+- 新增 `entry.strategy: "skills-only"` 的注册表语义：`entry.path` 可选且禁止配置，`entry.accountDir` 禁止；必须登记 `skillsDir`；`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。`deploy` 预演记为 `skills-only`，状态单列“仅技能”，`summary.skillsOnly` 一并输出；`merge` 与 `backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 只移除技能 junction 与部署记录。
+- 版本探测读安装目录 `app/manifest.json` 的 `version`；安装目录不在默认位置时，通过机器档案 `env.AIWB_DOUBAO_WORK_HOME` 指向安装根 `[实测]`。
+- 测试新增 skills-only 解析、入口路径拒绝、缺少技能目录拒绝，并把集成测试的目标数量改为从注册表推导，避免以后新增工具再改写死数字。
 
 ## v0.19 WorkBuddy 账号级记忆路径（2026-11-03）
 

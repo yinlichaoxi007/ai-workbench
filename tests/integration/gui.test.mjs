@@ -12,6 +12,9 @@ import { sha256 } from '../../src/core/lib/hash.mjs';
 import { findBlock, wrapBlock } from '../../src/core/lib/merge-engine.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const toolCount = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, 'adapters', 'targets.json'), 'utf8')
+).tools.length;
 const machineSkip = fs.existsSync(path.join(repoRoot, 'machines', `${os.hostname()}.md`))
   ? {}
   : { skip: '缺少本机机器档案，先按 machines/_template.md 创建 machines/<主机名>.md' };
@@ -68,9 +71,12 @@ function makeSandbox(t) {
   const resolveHome = (value) => path.join(home, value.slice(2));
   for (const tool of registry.tools) {
     tool.configRoot = resolveHome(tool.configRoot);
-    tool.entry.path = resolveHome(tool.entry.path);
+    if (tool.entry.path) tool.entry.path = resolveHome(tool.entry.path);
     tool.entry.alternatives = (tool.entry.alternatives ?? []).map(resolveHome);
-    if (tool.skillsDir) tool.skillsDir = resolveHome(tool.skillsDir);
+    if (tool.skillsDir) {
+      const replaced = tool.skillsDir.replaceAll('{configRoot}', tool.configRoot);
+      tool.skillsDir = replaced.startsWith('~') ? resolveHome(replaced) : replaced;
+    }
   }
   fs.writeFileSync(
     path.join(repo, 'adapters', 'targets.json'),
@@ -163,21 +169,21 @@ test('GUI 只开放只读动作，写入必须显式确认', machineSkip, async 
   const status = await call(server, 'status');
   assert.equal(status.status, 200);
   assert.equal(status.data.ok, true);
-  assert.equal(status.data.result.targets.length, 7);
+  assert.equal(status.data.result.targets.length, toolCount);
 
   const detect = await call(server, 'detect');
   assert.equal(detect.status, 200);
-  assert.equal(detect.data.result.tools.length, 7);
+  assert.equal(detect.data.result.tools.length, toolCount);
 
   const preview = await call(server, 'deploy', { dryRun: true });
   assert.equal(preview.status, 200);
   assert.equal(preview.data.result.dryRun, true);
-  assert.equal(preview.data.result.targets.length, 7);
+  assert.equal(preview.data.result.targets.length, toolCount);
   const guiSkillNames = preview.data.result.skills.skills.map((skill) => skill.name);
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(guiSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(preview.data.result.skills.tools.length, 7);
+  assert.equal(preview.data.result.skills.tools.length, toolCount);
 
   const check = await call(server, 'build', { check: true });
   assert.equal(check.status, 200);
@@ -1355,7 +1361,7 @@ test('GUI 诊断页读取状态并生成 zip 诊断包', machineSkip, async (t) 
     ['README.md', 'summary.json', 'status.json', 'doctor.json', 'log.json', 'paths.json']
   );
   assert.equal(result.summary.machine.host, os.hostname());
-  assert.equal(result.summary.paths.tools, 7);
+  assert.equal(result.summary.paths.tools, toolCount);
   assert.ok(result.summary.log.total >= 1);
   assert.equal(result.summary.deploy.summary.ok >= 1, true);
   assert.equal(typeof result.health.ok, 'boolean');

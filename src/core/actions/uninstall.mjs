@@ -170,6 +170,28 @@ function selectTools(tools, toolId) {
 }
 
 function planEntry(tool, stored, force) {
+  if (tool.entry.strategy === 'skills-only') {
+    return {
+      id: tool.id,
+      name: tool.name,
+      strategy: tool.entry.strategy,
+      entryPath: null,
+      markers: null,
+      splitFile: null,
+      splitBackup: null,
+      storedEntryPath: null,
+      currentHash: null,
+      storedHash: null,
+      blockHash: null,
+      storedBlockHash: null,
+      canForce: false,
+      status: 'absent',
+      reason: '没有用户级文件入口，无需移除入口块',
+      applyStatus: null,
+      backup: null
+    };
+  }
+
   const entryPath =
     stored?.entryPath && fs.existsSync(stored.entryPath) ? stored.entryPath : tool.entryPath;
   const markers = tool.entry.markers ?? null;

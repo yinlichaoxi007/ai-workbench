@@ -141,6 +141,29 @@
       "enabled": true
     },
     {
+      "id": "doubao-work",
+      "name": "豆包工作",
+      "configRoot": "~/AppData/Local/DoubaoWork/User Data/Default/.doubaowork/agent_mode/workspace",
+      "entry": {
+        "format": "markdown",
+        "strategy": "skills-only"
+      },
+      "skillsDir": "{configRoot}/.user_skills",
+      "skillsStatus": "verified",
+      "status": "documented",
+      "notes": "豆包工作只在主要工作目录读取 AGENTS.md、config.toml 与技能文件，没有用户级文件入口；应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 AGENTS.md，客户端走 flowMoaMemoryApiService.AgwGetAgentsMd/AgwSetAgentsMd（/alice/generaltask/memory/get_agentsmd、/set_agentsmd），上限 1 万字符，保存做安全审核；它是服务端账号记忆，不是本地 MEMORY.md，不能按 WorkBuddy 的 memory-block 注入。规则走项目挂载（attach 写项目根 AGENTS.md）。用户级只接入技能：.user_skills 已被客户端扫描为本地技能目录，junction 加载待新会话实测；内置技能在 .skills，不写入。配置根按默认 LOCALAPPDATA 位置推导，非默认安装位置时用 tools.doubao-work.configRoot 覆盖。",
+      "versionProbe": {
+        "label": "豆包工作安装清单",
+        "paths": [
+          "%ProgramFiles%/DoubaoWork/app/manifest.json",
+          "%LOCALAPPDATA%/Programs/DoubaoWork/app/manifest.json",
+          "%AIWB_DOUBAO_WORK_HOME%/app/manifest.json"
+        ],
+        "field": "version"
+      },
+      "enabled": true
+    },
+    {
       "id": "claude-code",
       "name": "Claude Code",
       "configRoot": "~/.claude",

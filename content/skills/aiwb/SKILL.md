@@ -35,13 +35,14 @@ builtin: true
 - 部署预演：`aiwb deploy --dry-run`，或在 GUI 部署页点“预演”；预演只读。
 - 部署执行：`aiwb deploy --apply`，或在 GUI 部署页勾选确认后点“执行部署”；先看预演，确认后再写。入口写入后会创建或复用各工具的技能 junction。
 - 记忆注入：WorkBuddy 用户级向账号记忆文件 `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` 顶部写入 `USER-GLOBAL-RULES:BEGIN/END` 标记区块，区块外记忆保持原样。账号目录按 `~/.workbuddy/storage/skeleton/account-snapshot.json` 动态解析；快照缺失、非法、超过 4096 字节或保存超过 30 天时解析回落到设备根 `~/.workbuddy/MEMORY.md`，但工作台不写入设备根，部署按需人工阻止（已有账号目录视为疑似已登出，否则视为未检测到登录），先启动 WorkBuddy 登录再部署。旧版本写在设备根的区块需先 `uninstall --tool workbuddy` 清理，再部署到账号目录。区块与全文合计在目标线内才内联；超过目标线只留钩子，正文写 `memory/ai-workbench-global-rules.md`；超过注入上限时置顶钩子仍写入并警告。入口保持原 BOM 与换行，拆分文件固定 UTF-8 无 BOM + LF，字符数按码点计算。部署预演与 `doctor` 另列不含空白字符、文件字节与字数估算，供和编辑器或工具显示对照，预算判断仍按含空白字符。`doctor` 的“记忆注入”检查会报告入口文件超过注入上限，按提示精简区块外旧记忆即可，不影响部署。部署后开新会话问“当前生效的自定义指令有哪些”，能复述才算成功。
-- 手工合并：`aiwb merge <工具 id>` 先预演，按 `--json` 的 `suggested` 编辑工作台块内正文；写入前保存为文件并运行 `aiwb merge <工具 id> --apply --content-file <路径>`，确认后再执行。块外原文不能改，GUI 合并页提供同一流程。目标填写了版本要求且核对未通过时，合并会被阻止。记忆注入目标不支持手工合并，需改 `content/rules/` 后重新部署。
+- 无用户级文件入口：豆包工作只在“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件；应用内另有账号级「个性化 / 工作任务偏好指令」（账号级 `AGENTS.md`，走客户端服务端接口，不是本地文件，不能按 WorkBuddy 的 `MEMORY.md` 注入），工作台不写。此类目标用 `entry.strategy: "skills-only"`：不写用户级文件入口，只把技能 junction 装到 `.user_skills`；规则必须通过 `attach` 写项目根 `AGENTS.md` 后进入该项目生效。部署预演记为“仅技能”，状态单列“仅技能”，`merge`/`backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 只移除技能 junction 与部署记录。不要往工具配置根伪造 `AGENTS.md`。
+- 手工合并：`aiwb merge <工具 id>` 先预演，按 `--json` 的 `suggested` 编辑工作台块内正文；写入前保存为文件并运行 `aiwb merge <工具 id> --apply --content-file <路径>`，确认后再执行。块外原文不能改，GUI 合并页提供同一流程。目标填写了版本要求且核对未通过时，合并会被阻止。记忆注入与 skills-only 目标不支持手工合并，需改 `content/rules/` 后重新部署。
 - 卸载入口：`aiwb uninstall [--tool <id>]` 先预演，确认后加 `--apply`；不带 `--tool` 会处理全部工具并移除全局脚本 junction。
 - 扫描项目：`aiwb scan` 列出机器档案“项目父级”与“项目清单”中的项目及挂载状态；只读。
 - 挂载项目：`aiwb attach <项目路径> [--mode auto|local|append]` 先预演，确认后加 `--apply`；`auto` 与 `append` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`。目标入口已被 git 跟踪时 `auto` 与 `local` 阻止写入，确认要改版本库后再用 `append`；未跟踪入口写入后加入 `.git/info/exclude`。
 - 取消挂载：`aiwb detach <项目路径>` 先预演，确认后加 `--apply`；只移除工作台块，工作台创建且块外为空的文件才删除。
 - 全局工作台与技能：`aiwb deploy --apply` 会一并安装全局工作台目录、脚本 junction 与技能 junction；也可单独运行 `node scripts/install-global.mjs --apply` 安装全局工作台。
-- 主动备份：`aiwb backup create [--tool <id>]`；只读取现有入口并写本地 `state/backups/`，不改工具目录或部署状态。记忆注入目标同时备份入口与拆分文件，拆分文件备份不能单独恢复入口。
+- 主动备份：`aiwb backup create [--tool <id>]`；只读取现有入口并写本地 `state/backups/`，不改工具目录或部署状态。记忆注入目标同时备份入口与拆分文件，拆分文件备份不能单独恢复入口；skills-only 目标没有入口，记为无需备份。
 - 查看备份：`aiwb backup list [--tool <id>]`。
 - 清理旧备份：`aiwb backup prune [--tool <id>] [--keep <n>]` 先预演，确认后加 `--apply`；份数取 `--keep` 或机器档案 `backupRetention`，每工具最近一份始终保留。
 - 恢复入口：`aiwb backup restore <工具 id> <时间戳>` 先预演，确认后加 `--apply`；恢复前会再备份当前入口。版本核对未通过时会阻止，用户确认覆盖后再加 `--force`。
@@ -59,6 +60,8 @@ builtin: true
 - 不删除或改写各工具自带的规则、技能、插件和人设；WorkBuddy 记忆文件只写带标记区块，区块外内容不改。
 - 不自动执行 `git commit` / `git push`；提交说明使用中文。
 - 不把本机盘符绝对路径写进 `content/`。
+- 账号级、服务端存储或云同步的规则、记忆、偏好与配置数据默认不纳入工作台支持、读取、写入、备份和诊断范围；不要因为客户端有 UI 编辑框、本地缓存、数据库或看起来像文件的路径，就把它当作可部署入口。
+- 只有用户明确要求接入，并说明用途和范围后才评估；实施前至少完成两次确认：第一次确认数据来源、将读取或写入的内容、同步范围与隐私影响，第二次在真正写入前复述目标账号或文件、将写入的正文、是否触发服务端同步及回滚方式，得到明确“确认写入”后才执行。优先由用户手动复制/粘贴或一次性导出，不在工作台新增常驻同步、后台拉取或自动写回功能；不调用需要令牌、Cookie 或绕过安全审核的内部接口，不把正文、令牌或账号标识写入仓库、日志、诊断包或工作台备份。
 - 真实工具目录写入前必须先预演并得到用户确认；不要手工复制入口文件。
 - 部署会写前备份、失败回滚；块被手改或已有非工作台文件时只报告，不覆盖。
 - 卸载入口默认只预演；只移除带标记的工作台块、工作台创建且未改动的入口文件、本工作台生成且未改动的记忆拆分文件，以及指向本仓库的 junction。块被手改或缺部署记录时需用户确认后才加 `--force`，且不会删除文件。

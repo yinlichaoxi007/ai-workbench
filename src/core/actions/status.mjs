@@ -121,6 +121,14 @@ function statusForTool(tool, state, manifest, buildError) {
   if (tool.versionCheck && !tool.versionCheck.ok) {
     return { ...base, state: 'version-blocked', label: versionLabel(tool.versionCheck) };
   }
+  if (tool.entry.strategy === 'skills-only') {
+    return {
+      ...base,
+      state: 'skills-only',
+      label: '仅技能',
+      reason: '没有用户级文件入口；规则通过项目挂载，部署只管理技能 junction'
+    };
+  }
   if (!fs.existsSync(tool.entryPath)) {
     return stored
       ? { ...base, state: 'missing', label: '入口缺失' }
@@ -192,6 +200,7 @@ function summarize(targets) {
     notInstalled: 0,
     disabled: 0,
     versionBlocked: 0,
+    skillsOnly: 0,
     manual: 0
   };
 
@@ -224,6 +233,9 @@ function summarize(targets) {
         break;
       case 'version-blocked':
         summary.versionBlocked += 1;
+        break;
+      case 'skills-only':
+        summary.skillsOnly += 1;
         break;
       default:
         summary.manual += 1;

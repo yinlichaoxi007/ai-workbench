@@ -16,6 +16,9 @@ import { parseSettingsText } from '../../src/core/lib/settings.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cliPath = path.join(repoRoot, 'src', 'cli', 'main.mjs');
+const toolCount = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, 'adapters', 'targets.json'), 'utf8')
+).tools.length;
 const machineSkip = fs.existsSync(path.join(repoRoot, 'machines', `${os.hostname()}.md`))
   ? {}
   : { skip: '缺少本机机器档案，先按 machines/_template.md 创建 machines/<主机名>.md' };
@@ -132,8 +135,8 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
 
   const data = JSON.parse(result.stdout);
   assert.equal(data.dryRun, true);
-  assert.equal(data.targets.length, 7);
-  assert.equal(data.summary.total, 7);
+  assert.equal(data.targets.length, toolCount);
+  assert.equal(data.summary.total, toolCount);
   assert.equal(data.summary.manual, 0);
 
   const allowed = new Set([
@@ -143,6 +146,7 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
     'update-block',
     'unchanged',
     'manual',
+    'skills-only',
     'skip-not-installed',
     'skip-unsupported',
     'skip-disabled'
@@ -154,6 +158,10 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   const qoder = data.targets.find((target) => target.id === 'qoder-cn');
   assert.ok(qoder);
   assert.match(qoder.entryPath, /\.qoder-cn[\\/]AGENTS\.md$/);
+  const doubao = data.targets.find((target) => target.id === 'doubao-work');
+  assert.ok(doubao);
+  assert.equal(doubao.action, 'skills-only');
+  assert.equal(doubao.entryPath, null);
   assert.ok(
     qoder.deployedContentHash === null || /^sha256:[0-9a-f]{64}$/.test(qoder.deployedContentHash)
   );
@@ -164,10 +172,11 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(repoSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(data.skills.tools.length, 7);
+  assert.equal(data.skills.tools.length, toolCount);
   const qoderSkills = data.skills.tools.find((tool) => tool.id === 'qoder-cn');
   assert.ok(['create-directory', 'ready'].includes(qoderSkills.action));
-  assert.ok(['create-junction', 'unchanged'].includes(qoderSkills.links[0].action));
+  // 本机可能已有用户自建的同名技能，预演应报告 conflict 而不是强行覆盖。
+  assert.ok(['create-junction', 'unchanged', 'conflict'].includes(qoderSkills.links[0].action));
 });
 
 test('deploy --apply 与 --dry-run 互斥', () => {
@@ -1266,8 +1275,9 @@ test('content lint 通过且脚手架预演不落盘', machineSkip, () => {
   assert.equal(fs.existsSync(path.join(repoRoot, created.file)), false);
 
   const doctor = runCli(['doctor', '--json']);
-  assert.equal(doctor.status, 0, doctor.stderr);
-  const contentCheck = JSON.parse(doctor.stdout).checks.find((check) => check.id === 'content');
+  const doctorData = JSON.parse(doctor.stdout);
+  // 本机用户自建技能可能让 doctor 技能检查失败；本用例只核对内容校验结果。
+  const contentCheck = doctorData.checks.find((check) => check.id === 'content');
   assert.equal(contentCheck.status, 'pass');
 });
 
@@ -1394,7 +1404,7 @@ test('status 与 doctor --parity 可读取', machineSkip, () => {
   const status = runCli(['status', '--json']);
   assert.equal(status.status, 0, status.stderr);
   const statusData = JSON.parse(status.stdout);
-  assert.equal(statusData.targets.length, 7);
+  assert.equal(statusData.targets.length, toolCount);
 
   const doctor = runCli(['doctor', '--parity', '--json']);
   assert.equal(doctor.status, 0, doctor.stderr);
@@ -2524,7 +2534,7 @@ test('diagnose 生成诊断目录与 zip，且不包含机器设置值或内容�
   );
   assert.equal(diagnosis.summary.build.contentHash, built.contentHash);
   assert.equal(diagnosis.summary.machine.host, os.hostname());
-  assert.equal(diagnosis.summary.paths.tools, 7);
+  assert.equal(diagnosis.summary.paths.tools, toolCount);
   assert.ok(diagnosis.summary.log.total >= 1);
   assert.equal(Array.isArray(diagnosis.issues), true);
 

@@ -266,6 +266,11 @@ function assertMergable(tool) {
   if (tool.status === 'unsupported') {
     throw new Error(`目标 ${tool.name} 明确不接入，不能合并。`);
   }
+  if (tool.entry.strategy === 'skills-only') {
+    throw new Error(
+      `目标 ${tool.name} 没有用户级文件入口，不能手工合并；规则通过项目挂载（attach）生效。`
+    );
+  }
   if (!tool.enabled) {
     throw new Error(`目标 ${tool.name} 尚未启用，不能合并。`);
   }

@@ -10,6 +10,9 @@ import {
 } from '../../src/core/lib/target-registry.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const BUILTIN_COUNT = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, 'adapters', 'targets.json'), 'utf8')
+).tools.length;
 const HOST = 'TEST-HOST';
 const TEST_UID = '11111111-2222-3333-4444-555555555555';
 const TEST_NOW = 1_800_000_000_000;
@@ -86,10 +89,19 @@ function customTool(root, overrides = {}) {
 test('加载全部目标并展开 home 路径', () => {
   const tools = loadTargets(repoRoot);
 
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, BUILTIN_COUNT);
   assert.deepEqual(
     tools.map((tool) => tool.id),
-    ['qoder-cn', 'trae-cn', 'codebuddy', 'qwenwork-cn', 'workbuddy', 'claude-code', 'codex']
+    [
+      'qoder-cn',
+      'trae-cn',
+      'codebuddy',
+      'qwenwork-cn',
+      'workbuddy',
+      'doubao-work',
+      'claude-code',
+      'codex'
+    ]
   );
 
   const qoder = tools.find((tool) => tool.id === 'qoder-cn');
@@ -97,6 +109,48 @@ test('加载全部目标并展开 home 路径', () => {
   assert.equal(qoder.installed, true);
   assert.equal(qoder.entryPath.includes('~'), false);
   assert.match(qoder.entryPath, /\.qoder-cn[\\/]AGENTS\.md$/);
+});
+
+test('skills-only 目标不解析入口，技能目录按配置根展开', (t) => {
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-doubao-'));
+  t.after(() => fs.rmSync(configRoot, { recursive: true, force: true }));
+  const root = makeSandbox(t, {}, { tools: { 'doubao-work': { configRoot } } });
+  const tools = loadTargets(root, { hostname: HOST });
+  const doubao = tools.find((tool) => tool.id === 'doubao-work');
+
+  assert.ok(doubao);
+  assert.equal(doubao.entry.strategy, 'skills-only');
+  assert.equal(doubao.entryPath, null);
+  assert.equal(doubao.entryPrimaryPath, null);
+  assert.equal(doubao.entryPathSource, 'none');
+  assert.equal(doubao.entryExists, false);
+  assert.equal(doubao.usingFallback, false);
+  assert.equal(
+    path.relative(doubao.configRoot, path.resolve(doubao.skillsDir)),
+    '.user_skills'
+  );
+});
+
+test('skills-only 拒绝入口路径与缺少技能目录', (t) => {
+  const root = makeSandbox(t, {});
+  const file = path.join(root, 'adapters', 'targets.json');
+  const registry = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const doubao = registry.tools.find((tool) => tool.id === 'doubao-work');
+  doubao.entry.path = '~/should-not-exist/AGENTS.md';
+  fs.writeFileSync(file, `${JSON.stringify(registry, null, 2)}\n`, 'utf8');
+
+  assert.throws(
+    () => loadTargets(root, { hostname: HOST }),
+    /使用 skills-only 时不能同时配置 entry\.path/
+  );
+
+  delete doubao.entry.path;
+  delete doubao.skillsDir;
+  fs.writeFileSync(file, `${JSON.stringify(registry, null, 2)}\n`, 'utf8');
+  assert.throws(
+    () => loadTargets(root, { hostname: HOST }),
+    /使用 skills-only 时必须登记 skillsDir/
+  );
 });
 
 test('预留工具不参与部署', () => {
@@ -306,7 +360,7 @@ test('自定义工具并入目标列表，配置目录不存在也可解析', (t
   const tools = loadTargets(root, { hostname: HOST });
   const custom = tools.find((tool) => tool.id === 'my-tool');
 
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, BUILTIN_COUNT + 1);
   assert.ok(custom);
   assert.equal(custom.custom, true);
   assert.equal(custom.status, 'unverified');

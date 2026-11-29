@@ -83,7 +83,7 @@ export function renderDetect(result) {
     tool.installed ? '是' : '否',
     versionSummary(tool),
     strategyLabel(tool.strategy),
-    tool.entryPath,
+    entryPathLabel(tool.entryPath),
     tool.entryExists ? (tool.usingFallback ? '是（备选路径）' : '是') : '否',
     tool.skillsDirExists ? '存在' : '无'
   ]);
@@ -110,6 +110,7 @@ function renderEntryPathNotices(tools) {
 function strategyLabel(strategy) {
   if (strategy === 'separate-file') return '独立文件';
   if (strategy === 'memory-block') return '记忆注入';
+  if (strategy === 'skills-only') return '仅技能（无用户级文件入口）';
   return '追加块';
 }
 
@@ -251,9 +252,9 @@ export function renderDeploy(result) {
           actionLabel(target.action),
           applyStatusLabel(target.applyStatus),
           target.reason,
-          target.entryPath
+          entryPathLabel(target.entryPath)
         ]
-      : [target.name, actionLabel(target.action), target.reason, target.entryPath]
+      : [target.name, actionLabel(target.action), target.reason, entryPathLabel(target.entryPath)]
   );
 
   const lines = [
@@ -281,7 +282,7 @@ export function renderDeploy(result) {
     }
     if (result.apply) {
       lines.push(
-        `写入 ${result.apply.written}，无变化 ${result.apply.unchanged}，版本阻止 ${result.apply.blocked ?? 0}，跳过 ${result.apply.skipped}，失败 ${result.apply.failed}`
+        `写入 ${result.apply.written}，无变化 ${result.apply.unchanged}，仅技能 ${result.apply.skillsOnly ?? 0}，版本阻止 ${result.apply.blocked ?? 0}，跳过 ${result.apply.skipped}，失败 ${result.apply.failed}`
       );
     }
   } else {
@@ -292,7 +293,7 @@ export function renderDeploy(result) {
   if (manual.length > 0) {
     lines.push('', '需人工处理：');
     for (const target of manual) {
-      lines.push(`  - ${target.name}：${target.reason}（${target.entryPath}）`);
+      lines.push(`  - ${target.name}：${target.reason}（${entryPathLabel(target.entryPath)}）`);
     }
   }
 
@@ -300,7 +301,7 @@ export function renderDeploy(result) {
   if (pathNotices.length > 0) {
     lines.push('', '入口路径提示：');
     for (const target of pathNotices) {
-      lines.push(`  - ${target.name}：${target.entryPathProblem}（当前入口 ${target.entryPath}）`);
+      lines.push(`  - ${target.name}：${target.entryPathProblem}（当前入口 ${entryPathLabel(target.entryPath)}）`);
     }
   }
 
@@ -445,20 +446,25 @@ export function renderBackup(result) {
     const statusLabel = {
       created: '已创建',
       missing: '无入口',
+      skipped: '无需备份',
       failed: '失败'
     };
     const lines = [
       '备份创建',
-      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，失败 ${result.summary.failed}`
+      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，无需备份 ${result.summary.skipped ?? 0}，失败 ${result.summary.failed}`
     ];
 
-    if (result.summary.created === 0 && result.summary.failed === 0) {
+    if (
+      result.summary.created === 0 &&
+      result.summary.failed === 0 &&
+      (result.summary.skipped ?? 0) === 0
+    ) {
       lines.push('', '  没有找到可备份的入口文件。');
     } else {
       const rows = result.tools.map((tool) => [
         tool.name,
         statusLabel[tool.status] ?? tool.status,
-        tool.entryPath,
+        entryPathLabel(tool.entryPath),
         tool.backup ?? '—',
         tool.reason ?? ''
       ]);
@@ -1019,7 +1025,7 @@ export function renderDiagnose(result) {
 function diagnoseDeployLabel(deploy) {
   if (deploy.error) return `不可用（${deploy.error}）`;
   const summary = deploy.summary;
-  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
+  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，仅技能 ${summary.skillsOnly ?? 0}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
 }
 
 function diagnoseLogLabel(log) {
@@ -1069,7 +1075,7 @@ export function renderSettings(result) {
         tool.enabled ? '是' : '否',
         tool.installed ? '是' : '否',
         versionSummary(tool),
-        tool.entryPath,
+        entryPathLabel(tool.entryPath),
         tool.entryExists ? (tool.usingFallback ? '是（备选）' : '是') : '否',
         tool.skillsDir ?? '—',
         overrideSummary(tool.overrides)
@@ -1177,7 +1183,7 @@ export function renderStatus(result) {
     target.name,
     target.label,
     target.recorded ? '有' : '无',
-    target.entryPath
+    entryPathLabel(target.entryPath)
   ]);
 
   const lines = [
@@ -1193,7 +1199,7 @@ export function renderStatus(result) {
     '',
     table(['工具', '状态', '记录', '入口'], rows),
     '',
-    `汇总：正常 ${result.summary.ok}，待更新 ${result.summary.stale}，漂移 ${result.summary.drift}，缺失 ${result.summary.missing}，未部署 ${result.summary.notDeployed}，未安装 ${result.summary.notInstalled}，预留 ${result.summary.disabled}，版本阻止 ${result.summary.versionBlocked ?? 0}，其他 ${result.summary.manual}`
+    `汇总：正常 ${result.summary.ok}，待更新 ${result.summary.stale}，漂移 ${result.summary.drift}，缺失 ${result.summary.missing}，未部署 ${result.summary.notDeployed}，未安装 ${result.summary.notInstalled}，预留 ${result.summary.disabled}，仅技能 ${result.summary.skillsOnly ?? 0}，版本阻止 ${result.summary.versionBlocked ?? 0}，其他 ${result.summary.manual}`
   ];
 
   return lines.filter((line) => line !== null).join('\n');
@@ -1229,6 +1235,10 @@ export function renderHelp(actions) {
   ].join('\n');
 }
 
+function entryPathLabel(value) {
+  return value || '（无用户级文件入口）';
+}
+
 function actionLabel(action) {
   return (
     {
@@ -1237,6 +1247,7 @@ function actionLabel(action) {
       'insert-block': '插入块',
       'update-block': '更新块',
       unchanged: '无需变更',
+      'skills-only': '仅技能',
       manual: '需人工',
       'skip-not-installed': '未安装',
       'skip-unsupported': '不接入',
@@ -1253,6 +1264,7 @@ function summaryLabel(summary) {
     `插入 ${summary.insert ?? 0}`,
     `更新 ${summary.update}`,
     `无变化 ${summary.unchanged}`,
+    `仅技能 ${summary.skillsOnly ?? 0}`,
     `需人工 ${summary.manual}`,
     `版本阻止 ${summary.versionBlocked ?? 0}`,
     `跳过 ${summary.skipped}`

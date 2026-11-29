@@ -119,6 +119,11 @@ export async function run(ctx, params = {}) {
         continue;
       }
 
+      if (target.action === 'skills-only') {
+        target.applyStatus = 'skills-only';
+        continue;
+      }
+
       if (isWritableAction(target.action)) {
         try {
           const written = applyTargetPlan({
@@ -168,6 +173,7 @@ export async function run(ctx, params = {}) {
       ok: !failure && skillsFailure === 0,
       written: targets.filter((target) => target.applyStatus === 'written').length,
       unchanged: targets.filter((target) => target.applyStatus === 'unchanged').length,
+      skillsOnly: targets.filter((target) => target.applyStatus === 'skills-only').length,
       blocked: versionBlocked,
       skipped: targets.filter((target) => ['skipped', 'aborted'].includes(target.applyStatus))
         .length,
@@ -339,6 +345,25 @@ function planTarget({ tool, build, stored }) {
     };
   }
 
+  if (tool.entry.strategy === 'skills-only') {
+    if (!tool.versionCheck.ok) {
+      return {
+        ...base,
+        exists: false,
+        fileHash: null,
+        action: 'version-blocked',
+        reason: tool.versionCheck.reason
+      };
+    }
+    return {
+      ...base,
+      exists: false,
+      fileHash: null,
+      action: 'skills-only',
+      reason: '没有用户级文件入口：规则通过项目挂载，本次只部署技能'
+    };
+  }
+
   if (tool.entryPathBlocked) {
     return {
       ...base,
@@ -480,6 +505,7 @@ function summarize(targets) {
     insert: 0,
     update: 0,
     unchanged: 0,
+    skillsOnly: 0,
     manual: 0,
     versionBlocked: 0,
     skipped: 0,
@@ -492,6 +518,7 @@ function summarize(targets) {
     'insert-block': 'insert',
     'update-block': 'update',
     unchanged: 'unchanged',
+    'skills-only': 'skillsOnly',
     manual: 'manual',
     'version-blocked': 'versionBlocked',
     'skip-not-installed': 'skipped',

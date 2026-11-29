@@ -105,7 +105,7 @@ node scripts/install-global.mjs --apply
 
 ## 新增或修改工具入口
 
-1. 改 `adapters/targets.json`：路径、格式、写入策略、启用状态、证据状态。
+1. 改 `adapters/targets.json`：路径、格式、写入策略、启用状态、证据状态。工具没有用户级文件入口时用 `entry.strategy: "skills-only"`，不写 `entry.path`，但必须登记 `skillsDir`；规则走项目挂载，不要往工具配置根伪造 `AGENTS.md`。
 2. 只有出现该工具特有的读写行为时，才在 `src/core/targets/<tool>.mjs` 增加适配代码；通用逻辑不硬编码工具路径。
 3. 更新 `adapters/README.md` 与 `docs/adapters.md`。
 4. 先 `detect`，再 `deploy --dry-run`；写入能力和实测记录完成前，状态不要标成 `verified`。

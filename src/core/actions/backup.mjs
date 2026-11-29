@@ -105,6 +105,7 @@ function createBackups(ctx, params) {
     const summary = {
       created: results.filter((item) => item.status === 'created').length,
       missing: results.filter((item) => item.status === 'missing').length,
+      skipped: results.filter((item) => item.status === 'skipped').length,
       failed: results.filter((item) => item.status === 'failed').length,
       total: results.length
     };
@@ -153,6 +154,15 @@ function createToolBackup(repoRoot, tool, now) {
     name: tool.name,
     entryPath: tool.entryPath
   };
+
+  if (tool.entry.strategy === 'skills-only') {
+    return {
+      ...base,
+      status: 'skipped',
+      backup: null,
+      reason: '没有用户级文件入口，无需备份；技能 junction 指向仓库，不产生备份'
+    };
+  }
 
   if (!fs.existsSync(tool.entryPath)) {
     return { ...base, status: 'missing', backup: null, reason: '入口文件不存在' };
@@ -391,6 +401,9 @@ function restoreEntry(ctx, params, { toolId, stamp }) {
     throw new Error(
       `未知目标：${toolId}。可选：${tools.map((candidate) => candidate.id).join(', ')}`
     );
+  }
+  if (tool.entry.strategy === 'skills-only') {
+    throw new Error(`目标 ${tool.name} 没有用户级文件入口，没有可恢复的入口备份。`);
   }
   if (!stamp || !/^[0-9A-Za-z][0-9A-Za-z-]*$/.test(stamp)) {
     throw new Error(

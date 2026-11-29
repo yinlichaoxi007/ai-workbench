@@ -31,6 +31,7 @@ const ACTION_LABELS = {
   'insert-block': '插入块',
   'update-block': '更新块',
   unchanged: '无变化',
+  'skills-only': '仅技能',
   manual: '需人工',
   'skip-not-installed': '未安装',
   'skip-unsupported': '不接入',
@@ -42,6 +43,7 @@ const APPLY_LABELS = {
   written: '已写入',
   created: '已创建',
   unchanged: '无变化',
+  'skills-only': '仅技能',
   skipped: '已跳过',
   aborted: '未执行',
   failed: '失败'
@@ -81,6 +83,7 @@ const BACKUP_LABELS = {
 const BACKUP_CREATE_LABELS = {
   created: '已创建',
   missing: '无入口',
+  skipped: '无需备份',
   failed: '失败'
 };
 
@@ -138,6 +141,10 @@ function esc(value) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+function entryPathText(value) {
+  return value || '（无用户级文件入口）';
 }
 
 function hashShort(value) {
@@ -688,6 +695,7 @@ function renderDeployPlan(result) {
     `插入 ${summary.insert ?? 0}`,
     `更新 ${summary.update}`,
     `无变化 ${summary.unchanged}`,
+    `仅技能 ${summary.skillsOnly ?? 0}`,
     `需人工 ${summary.manual}`,
     `版本阻止 ${summary.versionBlocked ?? 0}`,
     `跳过 ${summary.skipped}`
@@ -699,7 +707,7 @@ function renderDeployPlan(result) {
       esc(target.name),
       esc(actionLabel(target.action)),
       esc(target.reason),
-      `<code>${esc(target.entryPath)}</code>`,
+      `<code>${esc(entryPathText(target.entryPath))}</code>`,
       locateButton(deployTargetLocate(target))
     ]
   }));
@@ -759,14 +767,14 @@ function renderDeployApplied(result) {
       esc(actionLabel(target.action)),
       esc(APPLY_LABELS[target.applyStatus] ?? target.applyStatus ?? ''),
       esc(target.reason),
-      `<code>${esc(target.entryPath)}</code>`,
+      `<code>${esc(entryPathText(target.entryPath))}</code>`,
       locateButton(deployTargetLocate(target))
     ]
   }));
 
-  const summary = `写入 ${apply.written ?? 0}，无变化 ${apply.unchanged ?? 0}，版本阻止 ${
-    apply.blocked ?? 0
-  }，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}`;
+  const summary = `写入 ${apply.written ?? 0}，无变化 ${apply.unchanged ?? 0}，仅技能 ${
+    apply.skillsOnly ?? 0
+  }，版本阻止 ${apply.blocked ?? 0}，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}`;
   const failure = apply.failure
     ? `<p class="notice warn">失败：${esc(apply.failure.name)}：${esc(apply.failure.error)}</p>`
     : '';
@@ -835,7 +843,7 @@ function renderBackupCreate(result) {
   const rows = result.tools.map((tool) => [
     esc(tool.name),
     esc(BACKUP_CREATE_LABELS[tool.status] ?? tool.status),
-    `<code>${esc(tool.entryPath)}</code>`,
+    `<code>${esc(entryPathText(tool.entryPath))}</code>`,
     tool.backup ? `<code>${esc(tool.backup)}</code>` : '—',
     esc(tool.reason ?? '')
   ]);
@@ -1692,7 +1700,7 @@ function renderUninstall(result) {
       esc(target.name),
       esc(uninstallEntryLabel(target, result.dryRun)),
       esc(target.reason),
-      `<code>${esc(target.entryPath)}</code>`
+      `<code>${esc(entryPathText(target.entryPath))}</code>`
     ]);
   const entries =
     entryRows.length === 0
@@ -1775,7 +1783,8 @@ async function loadOverview() {
       '部署记录',
       `${status.state.recordedTargets} 个目标${status.state.lastRun ? ` · ${status.state.lastRun}` : ''}`
     ],
-    ['版本阻止', `${status.summary.versionBlocked ?? 0} 个目标`]
+    ['版本阻止', `${status.summary.versionBlocked ?? 0} 个目标`],
+    ['仅技能', `${status.summary.skillsOnly ?? 0} 个目标`]
   ];
   $('#overview-cards').innerHTML = cards
     .map(
@@ -1790,7 +1799,7 @@ async function loadOverview() {
     esc(target.name),
     esc(target.label),
     target.recorded ? '有' : '无',
-    `<code>${esc(target.entryPath)}</code>${
+    `<code>${esc(entryPathText(target.entryPath))}</code>${
       target.entryPathProblem ? `<div class="hint">${esc(target.entryPathProblem)}</div>` : ''
     }`
   ]);
@@ -2081,7 +2090,7 @@ function renderHistoryDrift(status) {
         esc(target.name),
         esc(target.label),
         target.recorded ? '有' : '无',
-        `<code>${esc(target.entryPath)}</code>`,
+        `<code>${esc(entryPathText(target.entryPath))}</code>`,
         locateButton(statusTargetLocate(target))
       ]
     }));
@@ -2203,7 +2212,7 @@ function renderDiagnoseTargets(status) {
       esc(target.label),
       target.recorded ? '有' : '无',
       `<code>${esc(hashShort(target.deployedContentHash))}</code>`,
-      `<code>${esc(target.entryPath)}</code>`,
+      `<code>${esc(entryPathText(target.entryPath))}</code>`,
       locateButton(statusTargetLocate(target))
     ]
   }));
@@ -2318,7 +2327,7 @@ function diagnoseDeployText(value) {
   if (value?.error) return `不可用（${value.error}）`;
   const summary = value?.summary ?? value;
   if (!summary || typeof summary.ok !== 'number') return '不可用';
-  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
+  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，仅技能 ${summary.skillsOnly ?? 0}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
 }
 
 async function createBackups() {
@@ -2549,19 +2558,28 @@ function renderSettingsTools(result) {
             配置目录
             <input data-setting-field="configRoot" value="${esc(overrides.configRoot ?? '')}" placeholder="${esc(tool.configRoot)}" />
           </label>
-          <label class="settings-field">
+          ${
+            tool.strategy === 'skills-only'
+              ? ''
+              : `<label class="settings-field">
             入口文件
-            <input data-setting-field="entryPath" value="${esc(overrides.entryPath ?? '')}" placeholder="${esc(tool.entryPath)}" />
-          </label>
+            <input data-setting-field="entryPath" value="${esc(overrides.entryPath ?? '')}" placeholder="${esc(entryPathText(tool.entryPath))}" />
+          </label>`
+          }
           <label class="settings-field">
             技能目录
             <input data-setting-field="skillsDir" value="${esc(overrides.skillsDir ?? '')}" placeholder="${esc(tool.skillsDir ?? '未配置')}" />
           </label>
         </div>
-        <p class="hint">默认配置目录：${esc(tool.configRoot)}；默认入口：${esc(tool.entryPath)}。入口覆盖后不再尝试备选路径。</p>
+        <p class="hint">默认配置目录：${esc(tool.configRoot)}；默认入口：${esc(entryPathText(tool.entryPath))}。入口覆盖后不再尝试备选路径。</p>
+        ${
+          tool.strategy === 'skills-only'
+            ? '<p class="hint">该工具没有用户级文件入口：规则通过项目挂载写入项目根 AGENTS.md，用户级只部署技能 junction；账号级个性化指令由客户端管理。</p>'
+            : ''
+        }
         ${
           tool.entryPathProblem
-            ? `<p class="notice warn">入口路径：${esc(tool.entryPathProblem)}；当前使用 <code>${esc(tool.entryPath)}</code>。</p>`
+            ? `<p class="notice warn">入口路径：${esc(tool.entryPathProblem)}；当前使用 <code>${esc(entryPathText(tool.entryPath))}</code>。</p>`
             : ''
         }
         <p class="hint">版本：${esc(versionSummary(tool))}。版本要求留空表示不核对；支持精确版本、比较范围、<code>||</code> 多候选与英文括号分组，逗号表示同时满足且优先于 <code>||</code>。填写后部署、合并与备份恢复会先核对，不符或无法检测时阻止写入。</p>

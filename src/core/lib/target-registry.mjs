@@ -10,7 +10,7 @@ import {
 } from './tool-version.mjs';
 
 const VALID_STATUS = new Set(['verified', 'documented', 'unverified', 'unsupported']);
-const VALID_STRATEGY = new Set(['block-append', 'separate-file', 'memory-block']);
+const VALID_STRATEGY = new Set(['block-append', 'separate-file', 'memory-block', 'skills-only']);
 const VALID_CUSTOM_STRATEGY = new Set(['block-append', 'separate-file']);
 const VALID_FORMAT = new Set(['markdown', 'mdc']);
 const VALID_MEMORY_PLACEMENT = new Set(['top', 'bottom']);
@@ -103,21 +103,34 @@ function readRegistry(repoRoot) {
 }
 
 function resolveTool(tool, override, env, repoRoot, options = {}) {
+  const skillsOnly = tool.entry.strategy === 'skills-only';
   const baseConfigRoot = expandPath(tool.configRoot, env);
-  const baseEntryPath = expandPath(tool.entry.path, env);
-  const baseAlternativePaths = (tool.entry.alternatives ?? []).map((item) => expandPath(item, env));
-  const baseSkillsDir = tool.skillsDir ? expandPath(tool.skillsDir, env) : null;
+  const configRoot = expandPath(override.configRoot ?? tool.configRoot, env);
+  const baseEntryPath = skillsOnly ? null : expandPath(tool.entry.path, env);
+  const baseAlternativePaths = skillsOnly
+    ? []
+    : (tool.entry.alternatives ?? []).map((item) => expandPath(item, env));
+  const baseSkillsDir = tool.skillsDir
+    ? expandPath(withConfigRoot(tool.skillsDir, baseConfigRoot), env)
+    : null;
+  const resolvedSkillsDir = tool.skillsDir
+    ? expandPath(withConfigRoot(tool.skillsDir, configRoot), env)
+    : null;
 
   const hasEntryOverride = typeof override.entryPath === 'string';
-  const configRoot = expandPath(override.configRoot ?? tool.configRoot, env);
-  const configuredEntryPath = expandPath(override.entryPath ?? tool.entry.path, env);
+  if (skillsOnly && hasEntryOverride) {
+    throw new Error('该目标没有用户级文件入口（skills-only），不能覆盖 entryPath');
+  }
+  const configuredEntryPath = skillsOnly
+    ? null
+    : expandPath(override.entryPath ?? tool.entry.path, env);
   let primaryEntryPath = configuredEntryPath;
-  let entryPathSource = hasEntryOverride ? 'override' : 'default';
+  let entryPathSource = skillsOnly ? 'none' : hasEntryOverride ? 'override' : 'default';
   let entryPathProblem = null;
   let entryPathBlocked = false;
-  let alternativePaths = hasEntryOverride ? [] : baseAlternativePaths;
+  let alternativePaths = skillsOnly || hasEntryOverride ? [] : baseAlternativePaths;
 
-  if (!hasEntryOverride && tool.entry.accountDir) {
+  if (!skillsOnly && !hasEntryOverride && tool.entry.accountDir) {
     const account = resolveAccountEntry(
       { fallbackPath: primaryEntryPath, accountDir: tool.entry.accountDir },
       configRoot,
@@ -137,10 +150,14 @@ function resolveTool(tool, override, env, repoRoot, options = {}) {
     if (account.source === 'account') alternativePaths = [];
   }
 
-  const candidates = [primaryEntryPath, ...alternativePaths];
-  const existingPath = candidates.find((candidate) => fs.existsSync(candidate));
-  const entryPath = existingPath ?? primaryEntryPath;
-  if (existingPath && existingPath !== primaryEntryPath) entryPathSource = 'alternative';
+  let entryPath = null;
+  let existingPath = null;
+  if (!skillsOnly) {
+    const candidates = [primaryEntryPath, ...alternativePaths];
+    existingPath = candidates.find((candidate) => fs.existsSync(candidate));
+    entryPath = existingPath ?? primaryEntryPath;
+    if (existingPath && existingPath !== primaryEntryPath) entryPathSource = 'alternative';
+  }
   const memory = tool.entry.strategy === 'memory-block' ? memorySpec(tool.entry) : null;
   const splitFilePath = memory ? path.resolve(configRoot, tool.entry.splitFile) : null;
   if (
@@ -150,8 +167,8 @@ function resolveTool(tool, override, env, repoRoot, options = {}) {
     throw new Error('memory-block 的 splitFile 不能与 entry.path 相同');
   }
   const skillsDir = override.skillsDir
-    ? expandPath(override.skillsDir, env)
-    : baseSkillsDir;
+    ? expandPath(withConfigRoot(override.skillsDir, configRoot), env)
+    : resolvedSkillsDir;
   const enabled =
     typeof override.enabled === 'boolean' ? override.enabled : tool.enabled !== false;
   const version = normalizeVersionSpec(override.version ?? null)?.value ?? null;
@@ -449,9 +466,24 @@ function validateTool(tool, registryPath) {
   if (!tool.id) throw new Error(`${prefix} 存在缺少 id 的工具`);
   if (!tool.name) throw new Error(`${prefix} 中 ${tool.id} 缺少 name`);
   if (!tool.configRoot) throw new Error(`${prefix} 中 ${tool.id} 缺少 configRoot`);
-  if (!tool.entry?.path) throw new Error(`${prefix} 中 ${tool.id} 缺少 entry.path`);
+  if (!tool.entry || typeof tool.entry !== 'object' || Array.isArray(tool.entry)) {
+    throw new Error(`${prefix} 中 ${tool.id} 缺少 entry`);
+  }
   if (!VALID_STRATEGY.has(tool.entry.strategy)) {
     throw new Error(`${prefix} 中 ${tool.id} 的 entry.strategy 无效：${tool.entry.strategy}`);
+  }
+  if (tool.entry.strategy === 'skills-only') {
+    if (typeof tool.entry.path === 'string' && tool.entry.path.trim() !== '') {
+      throw new Error(`${prefix} 中 ${tool.id} 使用 skills-only 时不能同时配置 entry.path`);
+    }
+    if (tool.entry.accountDir !== undefined) {
+      throw new Error(`${prefix} 中 ${tool.id} 使用 skills-only 时不能配置 entry.accountDir`);
+    }
+    if (typeof tool.skillsDir !== 'string' || tool.skillsDir.trim() === '') {
+      throw new Error(`${prefix} 中 ${tool.id} 使用 skills-only 时必须登记 skillsDir`);
+    }
+  } else if (!tool.entry.path) {
+    throw new Error(`${prefix} 中 ${tool.id} 缺少 entry.path`);
   }
   if (!VALID_FORMAT.has(tool.entry.format)) {
     throw new Error(`${prefix} 中 ${tool.id} 的 entry.format 无效：${tool.entry.format}`);
@@ -560,6 +592,10 @@ function validateAccountDir(accountDir, label) {
   if (stripped.includes('{') || stripped.includes('}')) {
     throw new Error(`${fieldLabel}.path 只支持 {uid} 与 {scope} 占位符：${accountDir.path}`);
   }
+}
+
+function withConfigRoot(value, configRoot) {
+  return typeof value === 'string' ? value.replaceAll('{configRoot}', configRoot) : value;
 }
 
 function samePath(left, right) {

@@ -28,7 +28,7 @@ export async function run(ctx) {
     entryPathSource: tool.entryPathSource,
     entryPathProblem: tool.entryPathProblem,
     entryPathBlocked: tool.entryPathBlocked ?? false,
-    entryExists: fs.existsSync(tool.entryPath),
+    entryExists: tool.entryPath ? fs.existsSync(tool.entryPath) : false,
     usingFallback: tool.usingFallback,
     strategy: tool.entry.strategy,
     format: tool.entry.format,
