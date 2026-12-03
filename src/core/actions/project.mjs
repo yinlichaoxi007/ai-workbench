@@ -103,7 +103,7 @@ export async function runAttach(ctx, params = {}) {
     let entry = { changed: false, action: 'unchanged', backup: null, backupHandle: null };
     let excludeResult = { action: fresh.exclude?.action ?? 'none', changed: false };
     try {
-      if (fresh.action !== 'unchanged') {
+      if (!['unchanged', 'record-none'].includes(fresh.action)) {
         entry = writeProjectEntry({ repoRoot: ctx.repoRoot, plan: fresh, now });
       }
       excludeResult = applyProjectExclude(fresh.exclude);
@@ -113,20 +113,26 @@ export async function runAttach(ctx, params = {}) {
       nextState.lastRun = formatLocalIso(now);
       nextState.projects[fresh.projectPath] = {
         mode: fresh.mode,
-        file: fresh.file,
-        action: fresh.recorded ? (fresh.storedAction ?? fresh.action) : entry.action,
-        blockHash: fresh.blockHash,
+        file: fresh.file ?? null,
+        action:
+          fresh.action === 'record-none'
+            ? 'record-none'
+            : fresh.recorded
+              ? (fresh.storedAction ?? fresh.action)
+              : entry.action,
+        blockHash: fresh.blockHash ?? null,
         excludeAdded: fresh.exclude?.action === 'add' || Boolean(fresh.storedExcludeAdded),
         attachedAt: formatLocalIso(now)
       };
       writeState(ctx.repoRoot, nextState);
 
-      fresh.applyStatus = attachStatus(entry.action);
+      const recorded = fresh.action === 'record-none';
+      fresh.applyStatus = recorded ? 'recorded' : attachStatus(entry.action);
       fresh.backup = entry.backup;
       fresh.excludeResult = excludeResult;
       result.apply = {
         ok: true,
-        changed: entry.changed || excludeResult.changed,
+        changed: entry.changed || excludeResult.changed || recorded,
         action: fresh.action,
         backup: entry.backup,
         exclude: excludeResult.action,
@@ -139,7 +145,7 @@ export async function runAttach(ctx, params = {}) {
         result.log = recordOperations(ctx, [
           {
             action: 'attach',
-            target: fresh.targetPath,
+            target: fresh.targetPath ?? fresh.projectPath,
             result: fresh.applyStatus,
             backup: entry.backup ?? null,
             detail: { mode: fresh.mode, file: fresh.file, exclude: excludeResult.action }
@@ -386,6 +392,7 @@ function summarizeAttach(plan) {
     created: status === 'created' ? 1 : 0,
     appended: status === 'appended' ? 1 : 0,
     updated: status === 'updated' ? 1 : 0,
+    recorded: status === 'recorded' ? 1 : 0,
     unchanged: status === 'unchanged' ? 1 : 0,
     blocked: status === 'blocked' || plan.status === 'blocked' ? 1 : 0,
     failed: status === 'failed' ? 1 : 0,

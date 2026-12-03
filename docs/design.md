@@ -1,7 +1,7 @@
 # AI 工作台：多 AI 工具通用规则与技能分发 —— 设计与落地要点
 
-- 文档版本：v0.19（WorkBuddy 账号级记忆路径）
-- 日期：2026-11-03
+- 文档版本：v0.20（项目挂载的不约束模式）
+- 日期：2026-12-03
 - 真源仓库：`<仓库路径>`
 - 适用机器：<主机名>（Windows 10 x64）
 - 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN 与 WorkBuddy 执行过 apply**
@@ -15,6 +15,14 @@
 | `[待实测]` | 部署阶段必须逐项验证，不能当成既成事实 |
 | `[待确认]` | 需要用户拍板 |
 | `[不做]` | 明确排除 |
+
+## v0.20 项目挂载的不约束模式（2026-12-03）
+
+- `attach --mode none` 不写任何入口文件，只在 `state/deploy-state.json` 的 `projects` 里记录 `mode: none`，扫描显示“有意不约束”，与真正漏挂的“未挂载”区分。适合创作型、探索型项目：默认挂载会先把公司规范塞进去，这类项目恰好不该被约束。
+- 该模式与工具无关，只作用于单个项目；已通过 `auto`/`local`/`append` 挂载的项目要改为 `none`，先 `detach` 再记录，避免把已有块留在原地又宣称不约束。
+- `none` 记录没有入口文件、块哈希与 exclude 行；`attach --mode none` 会检查 `AGENTS.md` / `AGENTS.local.md` 是否意外存在工作台块或块标记异常，有则阻止并要求先 `detach`。
+- `detach` 对 `none` 记录只清除记录，不读写项目文件；`scan` 新增“有意不约束”与“有块但记录为不约束”两种状态，`doctor` 只检查目录是否存在与上述意外块。
+- 测试覆盖 none 记录、重复记录无需变更、已挂载项目阻止、目录缺失、意外块阻止、detach 清除记录与 scan/doctor 状态。
 
 ## v0.19 WorkBuddy 账号级记忆路径（2026-11-03）
 

@@ -15,12 +15,13 @@ import {
 import { resolvePath } from './paths.mjs';
 import { formatLocalIso, formatStamp } from './time.mjs';
 
-export const PROJECT_MODES = ['auto', 'local', 'append'];
+export const PROJECT_MODES = ['auto', 'local', 'append', 'none'];
 
 const MODE_FILES = {
   auto: 'AGENTS.md',
   local: 'AGENTS.local.md',
-  append: 'AGENTS.md'
+  append: 'AGENTS.md',
+  none: null
 };
 
 /**
@@ -167,7 +168,7 @@ export function inspectRecordedProject({ repoRoot, machine, state, projectPath }
 }
 
 /**
- * 规划项目挂载；默认写入 AGENTS.md，local 模式写 AGENTS.local.md。
+ * 规划项目挂载；默认写入 AGENTS.md，local 模式写 AGENTS.local.md，none 模式不写入口文件、只在记录中标记为有意不约束。
  * @param {{
  *   repoRoot: string,
  *   projectPath: string,
@@ -183,9 +184,13 @@ export function planProjectAttach({ repoRoot, projectPath, mode = 'auto', machin
   }
 
   const normalized = normalizeProjectPath(projectPath);
+  const record = findProjectRecord(state, normalized);
+  if (mode === 'none') {
+    return planProjectNone({ repoRoot, normalized, machine, record });
+  }
+
   const file = MODE_FILES[mode];
   const targetPath = path.join(normalized, file);
-  const record = findProjectRecord(state, normalized);
   const desiredHash = blockContentHash(readProjectBlockInner(repoRoot));
   const buildExists = fs.existsSync(path.join(repoRoot, 'dist', 'ENTRY.md'));
   const base = {
@@ -308,6 +313,102 @@ export function planProjectAttach({ repoRoot, projectPath, mode = 'auto', machin
 }
 
 /**
+ * 规划“有意不约束”挂载：不写任何入口文件，只在挂载记录里登记模式。
+ * @param {{repoRoot: string, normalized: string, machine: object, record: object|null}} options 输入
+ * @returns {object} 挂载计划
+ */
+function planProjectNone({ repoRoot, normalized, machine, record }) {
+  const base = {
+    projectPath: normalized,
+    name: projectName(machine, normalized),
+    mode: 'none',
+    file: null,
+    targetPath: null,
+    buildExists: fs.existsSync(path.join(repoRoot, 'dist', 'ENTRY.md')),
+    recorded: Boolean(record),
+    storedBlockHash: null,
+    storedAction: record?.action ?? null,
+    storedExcludeAdded: Boolean(record?.excludeAdded),
+    blockHash: null,
+    tracked: null,
+    git: null,
+    canApply: false,
+    canForce: false,
+    status: 'blocked',
+    action: 'blocked',
+    reason: null,
+    exclude: { action: 'none', line: null, path: null, reason: '不约束模式不写入口，无需 exclude' },
+    currentHash: null,
+    foundBlockHash: null,
+    blockText: null,
+    replacement: null,
+    fingerprint: null
+  };
+
+  if (!fs.existsSync(normalized) || !fs.statSync(normalized).isDirectory()) {
+    return { ...base, reason: `项目目录不存在：${normalized}` };
+  }
+  if (record && record.mode && record.mode !== 'none') {
+    return {
+      ...base,
+      status: 'blocked',
+      action: 'blocked',
+      reason: `项目已通过 ${record.file ?? record.mode} 挂载；要改为不约束，请先取消挂载（detach）再重新 attach --mode none。`
+    };
+  }
+
+  const present = ['AGENTS.md', 'AGENTS.local.md']
+    .map((fileName) => {
+      const filePath = path.join(normalized, fileName);
+      const current = readProjectFile(filePath);
+      return {
+        fileName,
+        filePath,
+        found: current.text === null ? null : findBlock(current.text)
+      };
+    })
+    .find((item) => item.found?.status === 'present');
+  if (present) {
+    return {
+      ...base,
+      status: 'blocked',
+      action: 'blocked',
+      file: present.fileName,
+      reason: `入口 ${present.fileName} 中已有工作台块；先 detach 确认移除后，再记录为不约束。`
+    };
+  }
+  const malformed = ['AGENTS.md', 'AGENTS.local.md']
+    .map((fileName) => {
+      const filePath = path.join(normalized, fileName);
+      const current = readProjectFile(filePath);
+      return { fileName, found: current.text === null ? null : findBlock(current.text) };
+    })
+    .find((item) => item.found?.status === 'malformed');
+  if (malformed) {
+    return {
+      ...base,
+      status: 'blocked',
+      action: 'blocked',
+      file: malformed.fileName,
+      reason: `${malformed.fileName} 的块标记异常：${malformed.found.reason}`
+    };
+  }
+
+  const action = record ? 'unchanged' : 'record-none';
+  const plan = {
+    ...base,
+    status: 'ready',
+    action,
+    reason: record
+      ? '挂载记录已标记为有意不约束，不写任何入口文件'
+      : '将记录为有意不约束：不写任何入口文件，扫描时显示为“有意不约束”而不是“未挂载”',
+    canApply: true
+  };
+  plan.fingerprint = projectFingerprint(plan);
+  return plan;
+}
+
+/**
  * 规划项目取消挂载；只读文件，不写入。
  * @param {{
  *   repoRoot: string,
@@ -352,6 +453,18 @@ export function planProjectDetach({ repoRoot, projectPath, state, force = false,
       reason: '项目目录不存在',
       canApply: Boolean(record)
     };
+  }
+
+  if (record?.mode === 'none') {
+    const plan = {
+      ...base,
+      status: 'absent',
+      action: 'absent',
+      reason: '挂载记录为有意不约束，没有入口文件；确认后清除记录',
+      canApply: true
+    };
+    plan.fingerprint = projectFingerprint(plan);
+    return plan;
   }
 
   const fileNames = record?.file ? [record.file] : ['AGENTS.md', 'AGENTS.local.md'];
@@ -703,6 +816,47 @@ export function restoreProjectEntry(backup, targetPath, existed) {
 
 function inspectProject({ repoRoot, state, candidate, desiredHash, buildExists }) {
   const record = findProjectRecord(state, candidate.path);
+  if (record?.mode === 'none') {
+    const git = inspectGit(candidate.path, 'AGENTS.md');
+    const base = {
+      path: candidate.path,
+      name: candidate.name,
+      origin: candidate.origin,
+      mode: 'none',
+      file: null,
+      targetPath: null,
+      recorded: true,
+      tracked: null,
+      isRepo: git.isRepo,
+      gitWarning: git.warning,
+      status: 'unconstrained',
+      label: '有意不约束',
+      blockHash: null,
+      excludePresent: false
+    };
+    if (!fs.existsSync(candidate.path) || !fs.statSync(candidate.path).isDirectory()) {
+      return { ...base, status: 'missing', label: '目录缺失' };
+    }
+    const unexpected = ['AGENTS.md', 'AGENTS.local.md']
+      .map((fileName) => {
+        const current = readProjectFile(path.join(candidate.path, fileName));
+        return {
+          fileName,
+          found: current.text === null ? null : findBlock(current.text)
+        };
+      })
+      .find((item) => item.found?.status === 'present');
+    if (unexpected) {
+      return {
+        ...base,
+        file: unexpected.fileName,
+        status: 'unexpected-block',
+        label: '有块但记录为不约束'
+      };
+    }
+    return base;
+  }
+
   const file = record?.file ?? 'AGENTS.md';
   const targetPath = path.join(candidate.path, file);
   const git = inspectGit(candidate.path, file);
@@ -789,6 +943,8 @@ function summarizeScan({ roots, source, projects, warnings, desiredHash, buildEx
     missingBlock: 0,
     missingEntry: 0,
     unmanaged: 0,
+    unconstrained: 0,
+    unexpectedBlock: 0,
     tracked: 0,
     notMounted: 0,
     missing: 0,
@@ -802,6 +958,8 @@ function summarizeScan({ roots, source, projects, warnings, desiredHash, buildEx
     'missing-block': 'missingBlock',
     'missing-entry': 'missingEntry',
     unmanaged: 'unmanaged',
+    unconstrained: 'unconstrained',
+    'unexpected-block': 'unexpectedBlock',
     tracked: 'tracked',
     'not-mounted': 'notMounted',
     missing: 'missing',

@@ -1328,7 +1328,9 @@ const PROJECT_MODE_HINTS = {
   local:
     'local 写 AGENTS.local.md：入口未跟踪时创建、追加或更新工作台块，并把入口加入本机 .git/info/exclude；不改已跟踪的 AGENTS.md。若 AGENTS.local.md 自身已被跟踪，同样阻止写入。只有明确读取该文件的工具会生效（Qoder 支持，其他工具不一定），需要跨工具注入时用 append。',
   append:
-    'append 写 AGENTS.md：即使入口已被 git 跟踪也允许创建、追加或更新工作台块；改动会出现在 git 变更中，需要你决定是否提交。append 只放开跟踪限制，不会覆盖已被手改的块。'
+    'append 写 AGENTS.md：即使入口已被 git 跟踪也允许创建、追加或更新工作台块；改动会出现在 git 变更中，需要你决定是否提交。append 只放开跟踪限制，不会覆盖已被手改的块。',
+  none:
+    'none 不写任何入口文件：只在挂载记录里标记“这个项目有意不加约束”，扫描时显示为“有意不约束”而不是“未挂载”，避免被误当成漏挂。适合创作型、探索型项目；已挂载的项目要改为 none，需先取消挂载。'
 };
 
 function updateProjectModeHint() {
@@ -1582,7 +1584,9 @@ function updateProjectDialog() {
   $('#project-dialog-title').textContent = `${currentProject.name} · ${currentProject.label}`;
   $('#project-dialog-meta').innerHTML = [
     `路径：<code>${esc(currentProject.path)}</code>`,
-    `入口：<code>${esc(currentProject.targetPath)}</code>（${esc(currentProject.file)}）`,
+    currentProject.targetPath
+      ? `入口：<code>${esc(currentProject.targetPath)}</code>（${esc(currentProject.file)}）`
+      : '入口：不写入口文件（有意不约束）',
     `Git 仓库：${esc(git)} · 入口跟踪：${esc(tracking)} · 本地忽略（.git/info/exclude）：${esc(ignore)}`,
     currentProject.gitWarning ? `提示：${esc(currentProject.gitWarning)}` : null
   ]

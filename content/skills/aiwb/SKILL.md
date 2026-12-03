@@ -38,8 +38,8 @@ builtin: true
 - 手工合并：`aiwb merge <工具 id>` 先预演，按 `--json` 的 `suggested` 编辑工作台块内正文；写入前保存为文件并运行 `aiwb merge <工具 id> --apply --content-file <路径>`，确认后再执行。块外原文不能改，GUI 合并页提供同一流程。目标填写了版本要求且核对未通过时，合并会被阻止。记忆注入目标不支持手工合并，需改 `content/rules/` 后重新部署。
 - 卸载入口：`aiwb uninstall [--tool <id>]` 先预演，确认后加 `--apply`；不带 `--tool` 会处理全部工具并移除全局脚本 junction。
 - 扫描项目：`aiwb scan` 列出机器档案“项目父级”与“项目清单”中的项目及挂载状态；只读。
-- 挂载项目：`aiwb attach <项目路径> [--mode auto|local|append]` 先预演，确认后加 `--apply`；`auto` 与 `append` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`。目标入口已被 git 跟踪时 `auto` 与 `local` 阻止写入，确认要改版本库后再用 `append`；未跟踪入口写入后加入 `.git/info/exclude`。
-- 取消挂载：`aiwb detach <项目路径>` 先预演，确认后加 `--apply`；只移除工作台块，工作台创建且块外为空的文件才删除。
+- 挂载项目：`aiwb attach <项目路径> [--mode auto|local|append|none]` 先预演，确认后加 `--apply`；`auto` 与 `append` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`，`none` 不写任何入口文件、只在挂载记录里标记“有意不约束”（扫描时不再算未挂载，适合创作型项目）。目标入口已被 git 跟踪时 `auto` 与 `local` 阻止写入，确认要改版本库后再用 `append`；未跟踪入口写入后加入 `.git/info/exclude`；已挂载项目要改为 `none` 需先 `detach`。
+- 取消挂载：`aiwb detach <项目路径>` 先预演，确认后加 `--apply`；只移除工作台块，工作台创建且块外为空的文件才删除；`none` 记录只清除记录，不涉及入口文件。
 - 全局工作台与技能：`aiwb deploy --apply` 会一并安装全局工作台目录、脚本 junction 与技能 junction；也可单独运行 `node scripts/install-global.mjs --apply` 安装全局工作台。
 - 主动备份：`aiwb backup create [--tool <id>]`；只读取现有入口并写本地 `state/backups/`，不改工具目录或部署状态。记忆注入目标同时备份入口与拆分文件，拆分文件备份不能单独恢复入口。
 - 查看备份：`aiwb backup list [--tool <id>]`。
@@ -63,7 +63,7 @@ builtin: true
 - 部署会写前备份、失败回滚；块被手改或已有非工作台文件时只报告，不覆盖。
 - 卸载入口默认只预演；只移除带标记的工作台块、工作台创建且未改动的入口文件、本工作台生成且未改动的记忆拆分文件，以及指向本仓库的 junction。块被手改或缺部署记录时需用户确认后才加 `--force`，且不会删除文件。
 - 卸载不删除全局工作台目录、用户数据、备份或用户自建的技能。
-- 项目挂载默认只预演；目标入口已跟踪时 `auto` 与 `local` 阻止写入，确认要改版本库后再用 `append`；`local` 只写 `AGENTS.local.md`，且该文件自身也须未被跟踪。已挂载项目改用写另一个入口文件（`AGENTS.md` 与 `AGENTS.local.md` 之间）的模式时，先 `detach` 再 `attach`。`detach` 缺记录或块漂移时需用户确认后才加 `--force`，且不会删除文件。
+- 项目挂载默认只预演；目标入口已跟踪时 `auto` 与 `local` 阻止写入，确认要改版本库后再用 `append`；`none` 只在记录里标记有意不约束，不写任何入口。`local` 只写 `AGENTS.local.md`，且该文件自身也须未被跟踪。已挂载项目改用写另一个入口文件（`AGENTS.md` 与 `AGENTS.local.md` 之间）的模式时，先 `detach` 再 `attach`。`detach` 缺记录或块漂移时需用户确认后才加 `--force`，且不会删除文件。
 - 冲突合并只改工作台块内正文；块外前缀必须逐字不变，块后只允许保留原后缀或增加一个分隔换行。块标记损坏、块内为空或编码不可读时不要强行写入，先修正标记或从备份恢复。写入前需确认，写后会更新部署记录，不要再手工覆盖。记忆注入目标不支持合并，只通过重新部署更新；拆分文件缺失或漂移时先重新部署，不要手工补写。
 - 不要手工改项目入口里的工作台块或 `.git/info/exclude`；挂载后用 `scan` 与 `doctor` 检查漂移。
 - 技能 junction 由部署管理；同名真实目录或指向别处的链接只报告冲突，不手工删除或替换用户技能。

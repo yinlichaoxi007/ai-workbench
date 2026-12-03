@@ -193,14 +193,15 @@ node scripts/install-global.mjs --apply
 
 - `scan [--root <项目父级>]` 列出机器档案“项目父级”下的 git 仓库和“项目清单”中的项目，报告挂载状态；只读，不写项目或状态文件。
 - 扫描列表的“Git 仓库”表示项目自身是否为 git 工作区，“入口跟踪”表示入口文件是否在 git 索引中，“本地忽略”表示 `.git/info/exclude` 是否含入口行；非 git 项目不做入口跟踪判断。该忽略只在本机生效，不会提交，也不改 `.gitignore`。
-- `attach <项目路径> [--mode auto|local|append]` 默认只预演，`--apply` 才写入；不带 `--mode` 时按 `auto`。
-- 三种方式：`auto` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`，`append` 也写 `AGENTS.md` 但允许已跟踪文件。`auto` 与 `local` 遇到已跟踪入口会阻止，避免改动版本库内容；`local` 只有明确读取 `AGENTS.local.md` 的工具会生效，`append` 的改动会进入 git 变更，由用户决定是否提交。
+- `attach <项目路径> [--mode auto|local|append|none]` 默认只预演，`--apply` 才写入；不带 `--mode` 时按 `auto`。
+- 四种方式：`auto` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`，`append` 也写 `AGENTS.md` 但允许已跟踪文件，`none` 不写任何入口文件、只在记录里标记“有意不约束”。`auto` 与 `local` 遇到已跟踪入口会阻止，避免改动版本库内容；`local` 只有明确读取 `AGENTS.local.md` 的工具会生效，`append` 的改动会进入 git 变更，由用户决定是否提交。`none` 适合创作型、探索型项目：扫描时显示“有意不约束”，避免被当成漏挂；已挂载项目要改为 `none` 先 `detach`。
 - 已挂载项目改用写另一个文件的模式时，先 `detach` 再 `attach`；`attach` 不会自动迁移或清理旧入口。`auto` 与 `append` 都写 `AGENTS.md`，可直接切换。
+- `none` 记录不写入口、不备份、不改 exclude；若入口里意外存在工作台块，`attach --mode none` 会阻止并要求先 `detach`。
 - 入口写入带标记的工作台块，块内指向当前 `dist/ENTRY.md`；文件不存在时新建，已有工作台块时替换，块标记异常时只报告。
 - 未跟踪入口且项目是 git 仓库时，把入口相对路径加入 `.git/info/exclude`；`.git` 为文件（工作树或子模块）时需人工处理，不自动改 exclude。
 - 写入前备份到 `state/project-backups/project-<哈希>/<时间戳>/`，与工具入口备份分开；写入使用部署锁并做写后校验，失败回滚。
 - `detach <项目路径>` 默认只预演，`--apply` 才移除工作台块；工作台创建且块外无内容时删除整个文件。缺记录或块哈希不一致时阻止，确认后加 `--force`；`--force` 只移除块，不删除文件。
-- 状态记录在 `state/deploy-state.json` 的 `projects` 下，含方式、文件、动作、块哈希与 exclude 标记；`doctor` 检查缺失、漂移、块异常和 exclude 缺失。
+- 状态记录在 `state/deploy-state.json` 的 `projects` 下，含方式、文件、动作、块哈希与 exclude 标记（`none` 记录没有文件与块哈希）；`doctor` 检查缺失、漂移、块异常和 exclude 缺失，`none` 记录只检查目录是否存在与入口里是否意外出现工作台块。
 - GUI 项目页只扫描机器档案范围内的候选，点每行“操作”打开弹层，选择方式、预演并勾选确认后才能挂载或取消挂载；不接受自定义扫描根目录。
 
 ## 冲突合并

@@ -659,7 +659,7 @@ export function renderProjectScan(result) {
     `  来源：${result.source === 'option' ? '--root 指定' : '机器档案'}`,
     `  项目父级：${result.roots.length > 0 ? result.roots.join('；') : '（未配置）'}`,
     `  构建产物：${result.buildExists ? '存在' : '缺失，挂载前先运行 aiwb build'}`,
-    `  汇总：共 ${summary.total}，已挂载 ${summary.mounted}，指针待更新 ${summary.stale}，块被手改 ${summary.drift}，块缺失 ${summary.missingBlock}，入口缺失 ${summary.missingEntry}，有块无记录 ${summary.unmanaged}，入口已跟踪 ${summary.tracked}，未挂载 ${summary.notMounted}，目录缺失 ${summary.missing}，块标记异常 ${summary.malformed}，编码不支持 ${summary.unsupported}`
+    `  汇总：共 ${summary.total}，已挂载 ${summary.mounted}，指针待更新 ${summary.stale}，块被手改 ${summary.drift}，块缺失 ${summary.missingBlock}，入口缺失 ${summary.missingEntry}，有块无记录 ${summary.unmanaged}，有块但记录为不约束 ${summary.unexpectedBlock ?? 0}，有意不约束 ${summary.unconstrained ?? 0}，入口已跟踪 ${summary.tracked}，未挂载 ${summary.notMounted}，目录缺失 ${summary.missing}，块标记异常 ${summary.malformed}，编码不支持 ${summary.unsupported}`
   ];
 
   for (const warning of result.warnings) {
@@ -674,6 +674,7 @@ export function renderProjectScan(result) {
   const rows = result.projects.map((project) => [
     project.name,
     project.label,
+    project.mode ?? '—',
     project.file ?? '',
     project.recorded ? '有' : '无',
     project.isRepo ? (project.gitWarning ? '工作树/子模块' : '是') : '否',
@@ -683,7 +684,7 @@ export function renderProjectScan(result) {
   ]);
   lines.push(
     '',
-    table(['项目', '状态', '入口', '记录', 'Git 仓库', '入口跟踪', '本地忽略', '路径'], rows),
+    table(['项目', '状态', '方式', '入口', '记录', 'Git 仓库', '入口跟踪', '本地忽略', '路径'], rows),
     '',
     '  说明：Git 仓库指项目自身是否为 git 工作区；“入口跟踪”指入口文件是否在 git 索引中；“本地忽略”指 .git/info/exclude 是否含入口行，只在本机生效，不会提交，也不改 .gitignore。'
   );
@@ -697,6 +698,8 @@ export function renderProjectAttach(result) {
     'append-block': result.dryRun ? '将追加块' : '已追加块',
     'update-block': result.dryRun ? '将更新块' : '已更新块',
     unchanged: '无需变更',
+    'record-none': result.dryRun ? '将记录为有意不约束' : '已记录为有意不约束',
+    recorded: '已记录为有意不约束',
     created: '已新建文件',
     appended: '已追加块',
     updated: '已更新块',
@@ -707,7 +710,7 @@ export function renderProjectAttach(result) {
   const lines = [
     result.dryRun ? '项目挂载预演（不会写入文件）' : '项目挂载已执行',
     `  项目：${plan.name}（${plan.projectPath}）`,
-    `  方式：${plan.mode}（${plan.file}）`,
+    `  方式：${plan.mode}（${plan.file ?? '不写入口文件'}）`,
     `  动作：${attachmentLabel[status] ?? status}`,
     `  说明：${plan.reason ?? '入口已是最新'}`,
     `  Git 仓库：${plan.git?.isRepo ? (plan.git.warning ? '工作树/子模块' : '是') : '否'}`,
@@ -733,7 +736,12 @@ export function renderProjectAttach(result) {
   if (plan.error) lines.push(`  错误：${plan.error}`);
   if (result.apply?.reason) lines.push('', `执行结果：${result.apply.reason}`);
   if (result.dryRun && plan.canApply) {
-    lines.push('', '  加 --apply 写入；写入前会备份现有入口。');
+    lines.push(
+      '',
+      plan.mode === 'none'
+        ? '  加 --apply 记录为有意不约束；不会写入任何入口文件。'
+        : '  加 --apply 写入；写入前会备份现有入口。'
+    );
   }
   if (result.dryRun && plan.status === 'blocked' && plan.reason) {
     lines.push('', '  当前状态下不会写入；请按说明处理后重试。');

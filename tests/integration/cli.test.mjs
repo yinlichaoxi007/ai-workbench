@@ -1510,6 +1510,68 @@ test('attach 不把已存在的 exclude 行记为工具添加，detach 保留该
   assert.match(fs.readFileSync(excludePath, 'utf8'), /^\/AGENTS\.md$/m);
 });
 
+test('attach --mode none 只记录有意不约束，不写入口，detach 只清记录', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
+
+  const projectPath = initProject(sandbox, 'delta');
+  const enterPath = path.join(projectPath, 'AGENTS.md');
+
+  const preview = JSON.parse(
+    runSandboxCli(sandbox, ['attach', projectPath, '--mode', 'none', '--json']).stdout
+  );
+  assert.equal(preview.project.mode, 'none');
+  assert.equal(preview.project.file, null);
+  assert.equal(preview.project.targetPath, null);
+  assert.equal(preview.project.action, 'record-none');
+  assert.equal(preview.project.canApply, true);
+  assert.equal(fs.existsSync(enterPath), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'AGENTS.local.md')), false);
+
+  const applied = runSandboxCli(sandbox, [
+    'attach',
+    projectPath,
+    '--mode',
+    'none',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const data = JSON.parse(applied.stdout);
+  assert.equal(data.apply.action, 'record-none');
+  assert.equal(data.project.applyStatus, 'recorded');
+  assert.equal(fs.existsSync(enterPath), false);
+
+  const state = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(state.projects[projectPath].mode, 'none');
+  assert.equal(state.projects[projectPath].file, null);
+  assert.equal(state.projects[projectPath].blockHash, null);
+
+  const scan = JSON.parse(runSandboxCli(sandbox, ['scan', '--json']).stdout);
+  const item = scan.projects.find((project) => project.path === data.project.projectPath);
+  assert.ok(item, '扫描应包含已记录的项目');
+  assert.equal(item.status, 'unconstrained');
+  assert.equal(item.label, '有意不约束');
+  assert.equal(scan.summary.unconstrained, 1);
+
+  const again = JSON.parse(
+    runSandboxCli(sandbox, ['attach', projectPath, '--mode', 'none', '--json']).stdout
+  );
+  assert.equal(again.project.action, 'unchanged');
+
+  const detachPreview = JSON.parse(
+    runSandboxCli(sandbox, ['detach', projectPath, '--json']).stdout
+  );
+  assert.equal(detachPreview.project.status, 'absent');
+  assert.equal(detachPreview.project.canApply, true);
+
+  const detached = runSandboxCli(sandbox, ['detach', projectPath, '--apply', '--json']);
+  assert.equal(detached.status, 0, detached.stderr);
+  const after = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(after.projects[projectPath], undefined);
+  assert.equal(fs.existsSync(enterPath), false);
+});
+
 test('attach 默认拒绝已跟踪入口，local 与 append 可显式写入', machineSkip, (t) => {
   const sandbox = makeSandbox(t);
   assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);

@@ -156,17 +156,22 @@ export const actions = [
   {
     id: 'attach',
     title: '挂载项目入口',
-    description: '向项目根写入工作台指针块，并按需加入 .git/info/exclude；默认预演',
+    description: '向项目根写入工作台指针块，按需加入 .git/info/exclude，或记录为有意不约束；默认预演',
     cli: {
       command: 'attach',
       options: ['--mode', '--apply', '--dry-run', '--json'],
-      usage: 'aiwb attach <项目路径> [--mode auto|local|append] [--apply]'
+      usage: 'aiwb attach <项目路径> [--mode auto|local|append|none] [--apply]'
     },
     gui: {
       page: 'projects',
       form: [
         { name: 'path', type: 'text', label: '项目路径' },
-        { name: 'mode', type: 'select', label: '挂载方式', options: ['auto', 'local', 'append'] },
+        {
+          name: 'mode',
+          type: 'select',
+          label: '挂载方式',
+          options: ['auto', 'local', 'append', 'none']
+        },
         { name: 'apply', type: 'boolean', label: '执行写入（建议先预演）' }
       ],
       confirm: true
