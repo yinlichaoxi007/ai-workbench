@@ -205,7 +205,7 @@ export const actions = [
   {
     id: 'content',
     title: '内容维护',
-    description: '查看、校验并编辑规则与技能，生成新内容后重建构建',
+    description: '查看、校验并编辑规则与技能，切换启用/停用状态，生成新内容后重建构建',
     cli: {
       command: 'content',
       options: [
@@ -215,12 +215,13 @@ export const actions = [
         '--build',
         '--title',
         '--description',
+        '--status',
         '--local',
         '--content-file',
         '--expected-hash'
       ],
       usage:
-        'aiwb content <lint|list|read|save|new-rule|new-skill> [类型] [名称] [--content-file <路径>] [--local] [--apply] [--build]'
+        'aiwb content <lint|list|read|save|status|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply] [--build]'
     },
     gui: {
       page: 'content',
@@ -229,13 +230,14 @@ export const actions = [
           name: 'subcommand',
           type: 'select',
           label: '操作',
-          options: ['lint', 'list', 'read', 'save', 'new-rule', 'new-skill']
+          options: ['lint', 'list', 'read', 'save', 'status', 'new-rule', 'new-skill']
         },
         { name: 'name', type: 'text', label: '规则或技能名称' },
         { name: 'title', type: 'text', label: '标题' },
         { name: 'description', type: 'text', label: '技能触发场景' },
+        { name: 'status', type: 'select', label: '状态', options: ['active', 'deprecated'] },
         { name: 'local', type: 'boolean', label: '建到本机技能目录（local/skills，不进仓库）' },
-        { name: 'apply', type: 'boolean', label: '保存内容' },
+        { name: 'apply', type: 'boolean', label: '保存内容或写入状态' },
         { name: 'build', type: 'boolean', label: '写入后重建构建' }
       ],
       confirm: true

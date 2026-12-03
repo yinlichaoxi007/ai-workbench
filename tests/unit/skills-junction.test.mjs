@@ -270,3 +270,33 @@ test('技能目录路径已存在但不是目录时视为冲突', (t) => {
   assert.equal(applied.tools[0].applyStatus, 'skipped');
   assert.equal(fs.readFileSync(skillsDir, 'utf8'), '不是目录');
 });
+
+test('停用技能后规划移除工作台 junction，执行时删除链接', (t) => {
+  const { home, repo } = makeRepo(t, ['demo', 'old']);
+  const skillsDir = path.join(home, '.demo', 'skills');
+  const tool = makeTool({ skillsDir });
+
+  const first = planSkillJunctions(repo, [tool]);
+  assert.equal(applySkillJunctions(first).ok, true);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'old')), true);
+
+  const skillFile = path.join(repo, 'content', 'skills', 'old', 'SKILL.md');
+  fs.writeFileSync(
+    skillFile,
+    '---\nname: old\ndescription: old 技能\nstatus: deprecated\n---\n\n# old\n',
+    'utf8'
+  );
+
+  const plan = planSkillJunctions(repo, [tool]);
+  assert.equal(plan.skills.length, 1);
+  assert.equal(plan.deprecated.length, 1);
+  assert.equal(plan.summary.remove, 1);
+  const link = plan.tools[0].links.find((item) => item.skill === 'old');
+  assert.equal(link.action, 'remove-junction');
+
+  const applied = applySkillJunctions(plan);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.summary.remove, 1);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'old')), false);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'demo')), true);
+});

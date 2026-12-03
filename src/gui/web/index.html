@@ -294,7 +294,7 @@
       <section id="page-content" class="page" hidden>
         <div class="page-intro">
           <h2>内容：维护所有工具共用的规则与技能</h2>
-          <p>这里编辑 content/rules 下的规则与 content/skills/&lt;名称&gt;/SKILL.md；部署时这些源文件会写进各工具入口，技能目录通过 junction 接入。</p>
+          <p>这里编辑 content/rules 下的规则与 content/skills/&lt;名称&gt;/SKILL.md；部署时这些源文件会写进各工具入口，技能目录通过 junction 接入。可把规则或技能标记为停用，停用后不再进入入口与部署。</p>
           <p class="page-intro-result"><strong>执行结果：</strong>保存前先按提交的正文跑内容校验，通过后才写入；保存成功会立即重建 dist，下次部署即可带着新内容生效。新建规则会自动登记到 00-index.md，新建技能会生成 SKILL.md 骨架并接入部署。</p>
         </div>
         <div class="row">
@@ -325,6 +325,7 @@
               disabled
             ></textarea>
             <div class="row">
+              <button id="content-toggle" disabled>停用</button>
               <button id="content-revert" disabled>放弃修改</button>
               <button id="content-validate" class="primary" disabled>校验并预演保存</button>
             </div>
@@ -336,6 +337,14 @@
                 我已核对校验结果，确认写入并重建构建
               </label>
               <button id="content-save" class="danger" disabled>保存内容</button>
+            </div>
+            <div id="content-toggle-box" class="apply-box" hidden>
+              <p id="content-toggle-target" class="hint"></p>
+              <label class="check">
+                <input type="checkbox" id="content-toggle-confirm" />
+                我已核对状态变更，确认写入并重建构建
+              </label>
+              <button id="content-toggle-apply" class="danger" disabled>执行状态变更</button>
             </div>
           </div>
         </div>

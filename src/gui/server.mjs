@@ -259,10 +259,10 @@ function assertAllowed(action, params, { repoRoot, hostname }) {
 function assertAllowedContent(params) {
   const [subcommand, kind, name] = params.positionals;
 
-  if (!['lint', 'list', 'read', 'save', 'new-rule', 'new-skill'].includes(subcommand)) {
+  if (!['lint', 'list', 'read', 'save', 'status', 'new-rule', 'new-skill'].includes(subcommand)) {
     throw httpError(
       400,
-      '用法：content lint、list、read <类型> <名称>、save <类型> <名称>、new-rule 或 new-skill'
+      '用法：content lint、list、read <类型> <名称>、save <类型> <名称>、status <类型> <名称> --status active|deprecated、new-rule 或 new-skill'
     );
   }
   if (params.contentFile) {
@@ -304,6 +304,26 @@ function assertAllowedContent(params) {
     return;
   }
 
+  if (subcommand === 'status') {
+    if (!kind || !name) throw httpError(400, '设置状态需要指定类型和名称');
+    if (params.content !== undefined) {
+      throw httpError(400, '设置状态按文件当前内容生成，不接收正文');
+    }
+    if (!['active', 'deprecated'].includes(params.status)) {
+      throw httpError(400, 'status 只能是 active 或 deprecated');
+    }
+    if (
+      params.expectedFileHash &&
+      !/^(sha256:)?[0-9a-fA-F]{64}$/.test(params.expectedFileHash)
+    ) {
+      throw httpError(400, 'expectedFileHash 必须是完整的 SHA-256 哈希');
+    }
+    if (params.apply && !params.expectedFileHash) {
+      throw httpError(400, '设置状态前需要提交读取时的文件哈希');
+    }
+    return;
+  }
+
   if (!kind) throw httpError(400, '新建内容需要指定名称');
   if (params.content !== undefined) {
     throw httpError(400, '新建内容使用工作台生成的模板，不接收正文');
@@ -330,6 +350,7 @@ function sanitizeParams(raw) {
         : undefined,
     title: typeof input.title === 'string' ? input.title : undefined,
     description: typeof input.description === 'string' ? input.description : undefined,
+    status: typeof input.status === 'string' ? input.status : undefined,
     content: typeof input.content === 'string' ? input.content : undefined,
     contentSplit: typeof input.contentSplit === 'string' ? input.contentSplit : undefined,
     contentFile: typeof input.contentFile === 'string' ? input.contentFile : undefined,

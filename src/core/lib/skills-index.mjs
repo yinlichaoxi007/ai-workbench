@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readContentStatus } from './content-status.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { toPosixPath } from './paths.mjs';
 import { skillScopeLabel, skillSourceDirs } from './skill-sources.mjs';
@@ -7,9 +8,10 @@ import { skillScopeLabel, skillSourceDirs } from './skill-sources.mjs';
 /**
  * 扫描仓库技能与本机技能：先扫 content/skills，再扫 local/skills，同名以仓库技能为准。
  * @param {string} repoRoot 仓库根目录
- * @returns {Array<{name: string, description: string, builtin: boolean, scope: string, tracked: boolean, dir: string, file: string, relativeFile: string}>} 技能列表
+ * @param {{includeDeprecated?: boolean}} [options] 是否包含已停用的技能
+ * @returns {Array<{name: string, description: string, status: string, active: boolean, builtin: boolean, scope: string, tracked: boolean, dir: string, file: string, relativeFile: string}>} 技能列表
  */
-export function listSkills(repoRoot) {
+export function listSkills(repoRoot, options = {}) {
   const skills = [];
   const seen = new Set();
 
@@ -27,15 +29,27 @@ export function listSkills(repoRoot) {
       const file = path.join(dir, 'SKILL.md');
       if (!fs.existsSync(file)) continue;
 
-      const { meta } = parseFrontmatter(fs.readFileSync(file, 'utf8'));
+      const text = fs.readFileSync(file, 'utf8');
+      const { meta } = parseFrontmatter(text);
       const name = String(meta.name || entry.name);
       if (seen.has(name)) continue;
       seen.add(name);
+
+      let status = 'active';
+      try {
+        status = readContentStatus(text);
+      } catch {
+        status = 'deprecated';
+      }
+      const active = status !== 'deprecated';
+      if (!active && options.includeDeprecated !== true) continue;
 
       const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
       skills.push({
         name,
         description: String(meta.description || '').trim(),
+        status,
+        active,
         builtin,
         scope: source.scope,
         tracked: source.tracked,
@@ -56,7 +70,7 @@ export function listSkills(repoRoot) {
  */
 export function renderSkillsIndex(skills) {
   if (skills.length === 0) {
-    return '（暂无自研技能；以后由 `content/skills/` 下的 `SKILL.md` 自动生成索引。）';
+    return '（暂无启用的自研技能；已停用的技能不会出现在入口，也不会部署。以后由 `content/skills/` 下的 `SKILL.md` 自动生成索引。）';
   }
 
   return skills

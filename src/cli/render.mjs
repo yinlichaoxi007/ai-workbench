@@ -147,7 +147,8 @@ export function renderContent(result) {
     for (const rule of result.rules) {
       const marks = [
         rule.isIndex ? '索引' : null,
-        rule.indexed ? null : '未登记索引'
+        rule.indexed ? null : '未登记索引',
+        rule.status === 'deprecated' ? '已停用' : null
       ].filter(Boolean);
       lines.push(
         `  [规则] ${rule.file}${marks.length > 0 ? `（${marks.join('，')}）` : ''} - ${rule.title}`
@@ -156,7 +157,8 @@ export function renderContent(result) {
     for (const skill of result.skills) {
       const marks = [
         skill.builtin ? '内置' : null,
-        skill.scope === 'local' ? '本机专用，不进仓库' : null
+        skill.scope === 'local' ? '本机专用，不进仓库' : null,
+        skill.status === 'deprecated' ? '已停用' : null
       ].filter(Boolean);
       lines.push(
         `  [技能] ${skill.file}${marks.length > 0 ? `（${marks.join('，')}）` : ''} - ${skill.title}`
@@ -165,11 +167,43 @@ export function renderContent(result) {
     return lines.join('\n');
   }
 
+  if (result.subcommand === 'status') {
+    const labels = {
+      preview: '预演通过，确认后写入',
+      unchanged: '状态无变化',
+      blocked: '未写入',
+      applied: '已写入'
+    };
+    const lines = [
+      `内容状态：${labels[result.status] ?? result.status}`,
+      `  文件：${result.file}`,
+      `  状态：${result.previousStatus ?? '—'} → ${result.contentStatus ?? '—'}`,
+      `  哈希：${result.fileHash}${result.nextHash ? ` → ${result.nextHash}` : ''}`
+    ];
+    if (result.indexFile) {
+      lines.push(
+        `  索引：${result.indexChanged ? `已同步 ${result.indexFile}` : `${result.indexFile} 无需调整`}`
+      );
+    }
+    for (const error of result.lint?.errors ?? []) {
+      lines.push(`  [错误] ${formatIssue(error)}`);
+    }
+    for (const warning of result.lint?.warnings ?? []) {
+      lines.push(`  [提醒] ${formatIssue(warning)}`);
+    }
+    if (result.build) {
+      lines.push(`  构建：${result.build.contentHash}（已重建 ${result.build.entry}）`);
+    }
+    lines.push('', `结果：${result.reason}`);
+    return lines.join('\n');
+  }
+
   if (result.subcommand === 'read') {
     return [
       '内容正文',
       `  文件：${result.file}`,
       `  哈希：${result.fileHash}`,
+      ...(result.status ? [`  状态：${result.status === 'deprecated' ? '已停用' : '启用'}`] : []),
       '',
       result.content.trimEnd()
     ].join('\n');
@@ -821,15 +855,17 @@ function renderSkills(skills, applied) {
   for (const source of sourceDirs) {
     lines.push(`  源目录：${source.dir}${source.scope === 'local' ? '（本机专用，不进仓库）' : ''}`);
   }
-  if (skills.skills.length === 0) {
-    lines.push('  技能：暂无自建技能');
+  if (skills.skills.length === 0 && (skills.summary?.remove ?? 0) === 0) {
+    lines.push('  技能：暂无启用的自建技能');
     return lines;
   }
-  lines.push(
-    `  技能：${skills.skills
-      .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
-      .join('、')}`
-  );
+  if (skills.skills.length > 0) {
+    lines.push(
+      `  技能：${skills.skills
+        .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
+        .join('、')}`
+    );
+  }
   if (skills.aborted) {
     lines.push('  本次未执行：入口写入失败或全局工作台冲突。');
   }
@@ -855,7 +891,7 @@ function renderSkills(skills, applied) {
 
   const summary = skills.summary;
   lines.push(
-    `  汇总：${skills.applied ? '已创建' : '新建'} ${summary.create}，无变化 ${summary.unchanged}，冲突 ${summary.conflict}，跳过 ${summary.skipped}，失败 ${summary.failed}`
+    `  汇总：${skills.applied ? '已创建' : '新建'} ${summary.create}，移除停用 ${summary.remove ?? 0}，无变化 ${summary.unchanged}，冲突 ${summary.conflict}，跳过 ${summary.skipped}，失败 ${summary.failed}`
   );
   return lines;
 }
@@ -1295,6 +1331,8 @@ function skillStatusLabel(status) {
     {
       'create-junction': '[新建]',
       'replace-junction': '[已重建]',
+      'remove-junction': '[将移除]',
+      removed: '[已移除]',
       'create-directory': '[新建]',
       created: '[已创建]',
       unchanged: '[无变化]',

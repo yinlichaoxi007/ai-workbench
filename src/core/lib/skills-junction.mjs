@@ -23,18 +23,25 @@ export function planSkillJunctions(repoRoot, tools) {
     dir: source.dir
   }));
   const sourceDir = path.join(repoRoot, 'content', 'skills');
-  const skills = listSkills(repoRoot).map((skill) => ({
-    name: skill.name,
-    dir: skill.dir,
-    scope: skill.scope
-  }));
-  const toolPlans = tools.map((tool) => planTool(tool, skills, repoRoot));
+  const allSkills = listSkills(repoRoot, { includeDeprecated: true });
+  const skills = allSkills
+    .filter((skill) => skill.active)
+    .map((skill) => ({
+      name: skill.name,
+      dir: skill.dir,
+      scope: skill.scope
+    }));
+  const deprecated = allSkills
+    .filter((skill) => !skill.active)
+    .map((skill) => ({ name: skill.name, dir: skill.dir }));
+  const toolPlans = tools.map((tool) => planTool(tool, skills, deprecated, repoRoot));
   const summary = summarize(toolPlans, skills.length);
 
   return {
     sourceDir,
     sourceDirs,
     skills,
+    deprecated,
     tools: toolPlans,
     summary,
     ok: summary.failed === 0,
@@ -58,6 +65,7 @@ export function applySkillJunctions(plan) {
   };
 
   let created = 0;
+  let removed = 0;
   let unchanged = 0;
   let conflict = plan.summary.conflict;
   let failed = 0;
@@ -90,6 +98,7 @@ export function applySkillJunctions(plan) {
     }
 
     let toolCreated = 0;
+    let toolRemoved = 0;
     let toolFailed = 0;
     let toolConflict = 0;
     for (const link of tool.links) {
@@ -101,6 +110,21 @@ export function applySkillJunctions(plan) {
       if (link.action === 'conflict') {
         link.applyStatus = 'skipped';
         toolConflict += 1;
+        continue;
+      }
+
+      if (link.action === 'remove-junction') {
+        try {
+          fs.rmSync(link.path, { recursive: false, force: false });
+          link.applyStatus = 'removed';
+          removed += 1;
+          toolRemoved += 1;
+        } catch (error) {
+          link.applyStatus = 'failed';
+          link.error = `移除已停用技能的 junction 失败：${error.message}`;
+          toolFailed += 1;
+          failed += 1;
+        }
         continue;
       }
 
@@ -131,12 +155,14 @@ export function applySkillJunctions(plan) {
 
     if (toolFailed > 0) tool.applyStatus = 'failed';
     else if (toolCreated > 0) tool.applyStatus = 'created';
+    else if (toolRemoved > 0) tool.applyStatus = 'removed';
     else if (toolConflict > 0) tool.applyStatus = 'skipped';
     else tool.applyStatus = 'unchanged';
   }
 
   result.summary = {
     create: created,
+    remove: removed,
     unchanged,
     conflict,
     skipped,
@@ -148,7 +174,7 @@ export function applySkillJunctions(plan) {
   return result;
 }
 
-function planTool(tool, skills, repoRoot) {
+function planTool(tool, skills, deprecated, repoRoot) {
   const base = {
     id: tool.id,
     name: tool.name,
@@ -184,9 +210,6 @@ function planTool(tool, skills, repoRoot) {
   if (!tool.skillsDir) {
     return { ...base, action: 'skip-unsupported', reason: '未登记技能目录' };
   }
-  if (skills.length === 0) {
-    return { ...base, action: 'no-skills', reason: '暂无自建技能' };
-  }
 
   let stat;
   try {
@@ -211,7 +234,12 @@ function planTool(tool, skills, repoRoot) {
     };
   }
 
-  const links = skills.map((skill) => planLink(tool.skillsDir, skill, repoRoot));
+  const removals = stat ? planDeprecatedLinks(tool.skillsDir, deprecated, repoRoot) : [];
+  if (skills.length === 0 && removals.length === 0) {
+    return { ...base, action: 'no-skills', reason: '暂无启用的自建技能' };
+  }
+
+  const links = [...skills.map((skill) => planLink(tool.skillsDir, skill, repoRoot)), ...removals];
   return {
     ...base,
     action: stat ? 'ready' : 'create-directory',
@@ -219,6 +247,50 @@ function planTool(tool, skills, repoRoot) {
     reason: stat ? '技能目录已存在' : '技能目录不存在，将创建',
     links
   };
+}
+
+/**
+ * 为已停用但仍残留的工作台技能 junction 规划移除；用户自建目录与指向别处的链接不动。
+ * @param {string} skillsDir 目标技能目录
+ * @param {Array<{name: string, dir: string}>} deprecated 已停用技能
+ * @param {string} repoRoot 仓库根目录
+ * @returns {Array<object>} 移除计划
+ */
+function planDeprecatedLinks(skillsDir, deprecated, repoRoot) {
+  if (deprecated.length === 0) return [];
+  return deprecated
+    .map((skill) => {
+      const linkPath = path.join(skillsDir, skill.name);
+      let stat;
+      try {
+        stat = fs.lstatSync(linkPath);
+      } catch {
+        return null;
+      }
+      if (!stat.isSymbolicLink()) return null;
+
+      let target;
+      try {
+        target = fs.realpathSync(linkPath);
+      } catch {
+        try {
+          target = fs.readlinkSync(linkPath, { encoding: 'utf8' });
+        } catch {
+          return null;
+        }
+      }
+      if (!isSkillSourceTarget(target, repoRoot)) return null;
+      return {
+        skill: skill.name,
+        path: linkPath,
+        target,
+        currentTarget: target,
+        applyStatus: null,
+        action: 'remove-junction',
+        reason: '技能已停用，将移除工作台 junction'
+      };
+    })
+    .filter(Boolean);
 }
 
 function planLink(skillsDir, skill, repoRoot) {
@@ -296,6 +368,7 @@ function summarize(tools, skillCount) {
   const links = tools.flatMap((tool) => tool.links);
   return {
     create: links.filter((link) => ['create-junction', 'replace-junction'].includes(link.action)).length,
+    remove: links.filter((link) => link.action === 'remove-junction').length,
     unchanged: links.filter((link) => link.action === 'unchanged').length,
     conflict:
       links.filter((link) => link.action === 'conflict').length +

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBuild } from '../../src/core/lib/entry-builder.mjs';
-import { listContent, readContent, saveContent } from '../../src/core/lib/content-editor.mjs';
+import { listContent, readContent, saveContent, setContentStatus } from '../../src/core/lib/content-editor.mjs';
 import { sha256 } from '../../src/core/lib/hash.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -303,4 +303,119 @@ test('构建失败时恢复原文件', (t) => {
     /已恢复原文件/
   );
   assert.deepEqual(fs.readFileSync(filePath), before);
+});
+
+test('停用技能写入状态并从入口与清单移除，重新启用后恢复', (t) => {
+  const { repo, ctx } = makeRepo(t);
+  const skillFile = path.join(repo, 'content', 'skills', 'work-summary', 'SKILL.md');
+
+  const preview = setContentStatus(ctx, {
+    kind: 'skill',
+    name: 'work-summary',
+    status: 'deprecated'
+  });
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.canApply, true);
+  assert.equal(preview.contentStatus, 'deprecated');
+  assert.equal(fs.readFileSync(skillFile, 'utf8').includes('status: deprecated'), false);
+
+  assert.throws(
+    () =>
+      setContentStatus(ctx, { kind: 'skill', name: 'work-summary', status: 'deprecated', apply: true }),
+    /文件哈希/
+  );
+
+  const applied = setContentStatus(ctx, {
+    kind: 'skill',
+    name: 'work-summary',
+    status: 'deprecated',
+    apply: true,
+    expectedFileHash: preview.fileHash
+  });
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.contentStatus, 'deprecated');
+  assert.match(fs.readFileSync(skillFile, 'utf8'), /^status: deprecated/m);
+  assert.equal(
+    fs.readFileSync(path.join(repo, 'dist', 'ENTRY.md'), 'utf8').includes('work-summary'),
+    false
+  );
+
+  const listed = listContent(repo).skills.find((skill) => skill.name === 'work-summary');
+  assert.equal(listed.status, 'deprecated');
+  assert.equal(listed.active, false);
+
+  const current = readContent(repo, { kind: 'skill', name: 'work-summary' });
+  const enabled = setContentStatus(ctx, {
+    kind: 'skill',
+    name: 'work-summary',
+    status: 'active',
+    apply: true,
+    expectedFileHash: current.fileHash
+  });
+  assert.equal(enabled.status, 'applied');
+  assert.equal(fs.readFileSync(skillFile, 'utf8').includes('status:'), false);
+  assert.match(fs.readFileSync(path.join(repo, 'dist', 'ENTRY.md'), 'utf8'), /work-summary/);
+});
+
+test('停用规则同步从索引移除，重新启用后补回阅读顺序', (t) => {
+  const { repo, ctx } = makeRepo(t);
+  const indexPath = path.join(repo, 'content', 'rules', '00-index.md');
+
+  const preview = setContentStatus(ctx, {
+    kind: 'rule',
+    name: '02-workflow',
+    status: 'deprecated'
+  });
+  assert.equal(preview.canApply, true);
+  assert.equal(preview.indexChanged, true);
+  assert.match(fs.readFileSync(indexPath, 'utf8'), /02-workflow\.md/);
+
+  const applied = setContentStatus(ctx, {
+    kind: 'rule',
+    name: '02-workflow',
+    status: 'deprecated',
+    apply: true,
+    expectedFileHash: preview.fileHash
+  });
+  assert.equal(applied.status, 'applied');
+  assert.equal(fs.readFileSync(indexPath, 'utf8').includes('02-workflow.md'), false);
+
+  const listed = listContent(repo).rules.find((rule) => rule.name === '02-workflow');
+  assert.equal(listed.status, 'deprecated');
+  assert.equal(listed.indexed, false);
+
+  const current = readContent(repo, { kind: 'rule', name: '02-workflow' });
+  const enabled = setContentStatus(ctx, {
+    kind: 'rule',
+    name: '02-workflow',
+    status: 'active',
+    apply: true,
+    expectedFileHash: current.fileHash
+  });
+  assert.equal(enabled.status, 'applied');
+  const indexText = fs.readFileSync(indexPath, 'utf8');
+  assert.match(indexText, /^\d+\. `02-workflow\.md`/m);
+});
+
+test('索引与内置技能不能停用', (t) => {
+  const { repo, ctx } = makeRepo(t);
+
+  assert.throws(
+    () => setContentStatus(ctx, { kind: 'rule', name: '00-index', status: 'deprecated' }),
+    /不能停用/
+  );
+
+  const preview = setContentStatus(ctx, {
+    kind: 'skill',
+    name: 'aiwb',
+    status: 'deprecated'
+  });
+  assert.equal(preview.status, 'blocked');
+  assert.equal(preview.canApply, false);
+  assert.equal(
+    fs.readFileSync(path.join(repo, 'content', 'skills', 'aiwb', 'SKILL.md'), 'utf8').includes(
+      'status: deprecated'
+    ),
+    false
+  );
 });

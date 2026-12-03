@@ -30,6 +30,9 @@ node src/cli/main.mjs content list
 node src/cli/main.mjs content read rule <规则名称>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径> --expected-hash <读取时的哈希> --apply
+# 停用/启用（默认预演，--apply 需带读取时的哈希）
+node src/cli/main.mjs content status skill <技能名称> --status deprecated
+node src/cli/main.mjs content status skill <技能名称> --status deprecated --expected-hash <读取时的哈希> --apply
 node src/cli/main.mjs content new-rule <slug> --title "标题" --build
 node src/cli/main.mjs content new-skill <name> --description "触发场景" --build
 node src/cli/main.mjs gui --open
@@ -88,6 +91,15 @@ node scripts/install-global.mjs --apply
 3. 预演通过后，带 `--expected-hash <读取时的哈希>` 与 `--apply` 写入。服务端会复核文件未被其他程序改动，写后再次校验并重建 `dist/`；任一步失败恢复原文件与构建。
 4. 只支持现有规则文件和技能的 `SKILL.md`；不支持删除、改名、迁移或编辑机器档案。内置技能不能去掉 `builtin: true`。
 5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。
+
+## 启用与停用内容
+
+- 状态写在文件 frontmatter 的 `status` 字段：`active` 正常生效，`deprecated` 停用；没有该字段视为 `active`。只有 `content status <rule|skill> <名称> --status active|deprecated` 修改状态，`content save` 不负责状态。
+- 默认只预演，`--apply` 需带 `content read` 返回的完整哈希；文件在读取后变化会拒绝写入。状态与当前一致且索引无需调整时直接返回 `unchanged`。
+- 技能停用后不再进入入口的技能索引，也不再创建 junction；上次部署留下的工作台 junction 会在 `deploy` 预演中列为“将移除”，确认后删除。用户自建目录与指向别处的链接不动。
+- 规则停用会同时从 `00-index.md` 的阅读顺序与文件职责移除，重新启用时按原文件名与标题补回；`00-index.md` 自身不能停用，内置技能 `aiwb` 不能停用，停用状态会写入文件但校验会阻止。
+- 停用不会删除文件，正文与历史保留在仓库，随时可以重新启用；`content list`、`content read` 与 GUI 列表会标出“已停用”。
+- GUI 内容页选中规则或技能后有“停用/启用”按钮：先预演状态变更，勾选确认后写入并重建构建；有未保存的正文修改时先保存或放弃。
 
 ## 资料与脚本存放
 

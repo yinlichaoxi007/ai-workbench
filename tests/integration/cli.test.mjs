@@ -1390,6 +1390,81 @@ test('content 列表、读取、预演、保存与新建会写回并重建构建
   assert.equal(JSON.parse(lint.stdout).ok, true);
 });
 
+test('content status 停用技能后入口不再列出，可重新启用', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
+
+  const read = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+  );
+  const entryPath = path.join(sandbox.repo, 'dist', 'ENTRY.md');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    read.fileHash,
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const previewed = JSON.parse(preview.stdout);
+  assert.equal(previewed.status, 'preview');
+  assert.equal(previewed.canApply, true);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+
+  const applied = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    read.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'applied');
+  assert.equal(result.build.rebuilt, true);
+  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('work-summary'), false);
+
+  const listed = JSON.parse(runSandboxCli(sandbox, ['content', 'list', '--json']).stdout);
+  const skill = listed.skills.find((item) => item.name === 'work-summary');
+  assert.equal(skill.status, 'deprecated');
+  assert.equal(skill.active, false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+
+  const current = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+  );
+  assert.equal(current.status, 'deprecated');
+  const enabled = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'active',
+    '--expected-hash',
+    current.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(enabled.status, 0, enabled.stderr);
+  assert.equal(JSON.parse(enabled.stdout).status, 'applied');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+});
+
 test('status 与 doctor --parity 可读取', machineSkip, () => {
   const status = runCli(['status', '--json']);
   assert.equal(status.status, 0, status.stderr);

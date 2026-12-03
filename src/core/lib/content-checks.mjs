@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readContentStatus, normalizeContentStatus } from './content-status.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { toPosixPath } from './paths.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
@@ -136,12 +137,19 @@ function lintRules(repoRoot, errors, warnings, overrides) {
       errors.push(issue('rules', filePath, '规则正文不应包含本机盘符绝对路径'));
     }
 
-    const indexed = indexText.includes(fileName);
+    let status = 'active';
+    try {
+      status = readContentStatus(text);
+    } catch (error) {
+      errors.push(issue('rules', filePath, error.message));
+    }
+
+    const indexed = status === 'deprecated' ? true : indexText.includes(fileName);
     if (!indexed) {
       errors.push(issue('rules', filePath, '未在 00-index.md 的阅读顺序或文件职责中登记'));
     }
 
-    rules.push({ file: fileName, indexed });
+    rules.push({ file: fileName, indexed, status });
   }
 
   for (const match of indexText.matchAll(RULE_REFERENCE_PATTERN)) {
@@ -191,6 +199,14 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
       const name = String(meta.name ?? '').trim();
       const description = String(meta.description ?? '').trim();
       const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
+      let status = 'active';
+      if (meta.status !== undefined) {
+        try {
+          status = normalizeContentStatus(meta.status);
+        } catch (error) {
+          errors.push(issue('skills', filePath, error.message));
+        }
+      }
       const scopeLabel = isLocal ? '本机技能' : '技能';
 
       if (!SKILL_NAME_PATTERN.test(dirName)) {
@@ -234,6 +250,7 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
         tracked: source.tracked,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         description,
+        status,
         builtin
       });
     }
@@ -246,6 +263,10 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
     } else if (!skill.builtin) {
       errors.push(
         issue('skills', path.join(repoSource.dir, required, 'SKILL.md'), `内置技能 ${required} 必须标记 builtin: true`)
+      );
+    } else if (skill.status === 'deprecated') {
+      errors.push(
+        issue('skills', path.join(repoSource.dir, required, 'SKILL.md'), `内置技能 ${required} 不能停用`)
       );
     }
   }

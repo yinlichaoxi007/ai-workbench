@@ -170,7 +170,14 @@ function skillTemplate(name, title, description) {
   ].join('\n');
 }
 
-function updateIndex(indexText, fileName, title) {
+/**
+ * 把规则登记到 00-index.md 的阅读顺序与文件职责表。
+ * @param {string} indexText 索引正文
+ * @param {string} fileName 规则文件名
+ * @param {string} title 规则标题
+ * @returns {{text: string, readingOrder: boolean, dutyTable: boolean}} 更新结果
+ */
+export function insertRuleInIndex(indexText, fileName, title) {
   const newline = indexText.includes('\r\n') ? '\r\n' : '\n';
   const lines = indexText.split(/\r?\n/);
   const readingOrder = insertReadingOrder(lines, fileName, title);
@@ -181,6 +188,45 @@ function updateIndex(indexText, fileName, title) {
     readingOrder,
     dutyTable
   };
+}
+
+/**
+ * 从 00-index.md 移除规则的阅读顺序条目与文件职责行，必要时重新编号。
+ * @param {string} indexText 索引正文
+ * @param {string} fileName 规则文件名
+ * @returns {{text: string, removedReadingOrder: boolean, removedDutyTable: boolean}} 更新结果
+ */
+export function removeRuleFromIndex(indexText, fileName) {
+  const newline = indexText.includes('\r\n') ? '\r\n' : '\n';
+  const lines = indexText.split(/\r?\n/);
+  const needle = `\`${fileName}\``;
+  const kept = [];
+  let removedReadingOrder = false;
+  let removedDutyTable = false;
+
+  for (const line of lines) {
+    if (line.includes(needle)) {
+      if (/^\d+\.\s+/.test(line)) removedReadingOrder = true;
+      else removedDutyTable = true;
+      continue;
+    }
+    kept.push(line);
+  }
+
+  if (removedReadingOrder) {
+    const start = findHeading(kept, '## 阅读顺序');
+    if (start !== -1) renumberList(kept, start);
+  }
+
+  return {
+    text: kept.join(newline),
+    removedReadingOrder,
+    removedDutyTable
+  };
+}
+
+function updateIndex(indexText, fileName, title) {
+  return insertRuleInIndex(indexText, fileName, title);
 }
 
 function insertReadingOrder(lines, fileName, title) {

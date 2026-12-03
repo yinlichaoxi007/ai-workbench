@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { lintContent } from '../lib/content-checks.mjs';
-import { listContent, readContent, saveContent } from '../lib/content-editor.mjs';
+import { listContent, readContent, saveContent, setContentStatus } from '../lib/content-editor.mjs';
 import { buildWorkbench } from '../lib/entry-builder.mjs';
 import { atomicWriteFile } from '../lib/fs-safe.mjs';
 import { recordOperations } from '../lib/operation-log.mjs';
@@ -9,7 +9,7 @@ import { createRule, createSkill } from '../lib/scaffold.mjs';
 import { toPosixPath } from '../lib/paths.mjs';
 
 /**
- * 执行 content 子命令：lint、list、read、save、new-rule、new-skill。
+ * 执行 content 子命令：lint、list、read、save、status、new-rule、new-skill。
  * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
  * @param {{positionals?: string[], title?: string, description?: string, content?: string, apply?: boolean, build?: boolean, expectedFileHash?: string, dryRun?: boolean}} params 参数
  * @returns {Promise<object>} 子命令结果
@@ -44,6 +44,19 @@ export async function run(ctx, params = {}) {
         apply: params.apply === true,
         expectedFileHash: params.expectedFileHash
       });
+    case 'status':
+      if (!target || !name) {
+        throw new Error(
+          '用法：aiwb content status <rule|skill> <名称> --status active|deprecated [--apply] [--expected-hash <哈希>]'
+        );
+      }
+      return setContentStatus(ctx, {
+        kind: target,
+        name,
+        status: params.status,
+        apply: params.apply === true,
+        expectedFileHash: params.expectedFileHash
+      });
     case 'new-rule':
       if (!target) {
         throw new Error('用法：aiwb content new-rule <slug> [--title "标题"] [--dry-run] [--build]');
@@ -57,7 +70,7 @@ export async function run(ctx, params = {}) {
       }
       return createSkillAction(ctx, params, target);
     default:
-      throw new Error('用法：aiwb content <lint|list|read|save|new-rule|new-skill> ...');
+      throw new Error('用法：aiwb content <lint|list|read|save|status|new-rule|new-skill> ...');
   }
 }
 

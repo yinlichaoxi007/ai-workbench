@@ -28,7 +28,8 @@ builtin: true
 
 - 首次初始化：按仓库根目录 `AGENTS.md` 的“首次初始化（新机器）”和 `docs/onboarding.md` 执行。开场先讲解本机档案、写入范围、备份回滚、版本要求与首次部署前技能不可用，展示初始化/部署待办清单；再只读盘点并生成候选档案，逐项确认后才写入，运行 `build`、`detect --json`。之后询问用户选择 CLI 或 GUI 部署：CLI 由 AI 运行 `deploy --dry-run`，用户确认后再 `deploy --apply`；GUI 启动 `gui --open` 后指导用户在“部署”页选择目标、预演、勾选确认并点“执行部署”，AI 不代替用户点击。最后运行 `status`、`doctor` 并给出验收与后续维护指导。首次初始化时本技能尚未部署，不要等待它被自动发现。
 - 校验内容：`aiwb content lint`。
-- 查看与编辑：`aiwb content list` 列出规则与技能，`aiwb content read <rule|skill> <名称>` 读取正文与哈希；修改后用 `aiwb content save <rule|skill> <名称> --content-file <路径>` 预演，确认后加 `--expected-hash <读取时的哈希> --apply` 写入并重建构建。
+- 查看与编辑：`aiwb content list` 列出规则与技能（含启用/停用状态），`aiwb content read <rule|skill> <名称>` 读取正文与哈希；修改后用 `aiwb content save <rule|skill> <名称> --content-file <路径>` 预演，确认后加 `--expected-hash <读取时的哈希> --apply` 写入并重建构建。
+- 停用与启用：`aiwb content status <rule|skill> <名称> --status active|deprecated` 先预演，确认后加 `--expected-hash <读取时的哈希> --apply`。状态写在 frontmatter 的 `status`，停用的技能不再进入入口与 junction，部署时移除残留的工作台 junction；停用的规则同步从 `00-index.md` 移除，重新启用时补回。`00-index.md` 与内置技能 `aiwb` 不能停用。判断是否该停用：长期没被调用、模型已能自行处理、或只服务已废弃流程的内容优先停用；停用不删除文件。
 - 新增规则：`aiwb content new-rule <slug> --title "标题"`，再补正文；加 `--build` 会立即重建构建。
 - 新增技能：`aiwb content new-skill <name> --description "触发场景"`，再补正文；加 `--local` 建到 `local/skills/`（本机专用，不进仓库），加 `--build` 会立即重建构建。技能分两类来源：`content/skills/` 随仓库分发给其他用户，`local/skills/` 只在本机使用（`local/` 整目录被忽略）。判定标准是**业务场景是否通用**，不是正文里有没有本机路径；进仓库要慎重，拿不准先放本机。两类技能都不写盘符绝对路径，本机地址与路径一律从机器档案取。
 - 构建：`aiwb build`；只检查：`aiwb build --check`。
@@ -76,4 +77,4 @@ builtin: true
 - GUI 的内容接口只允许 `lint/list/read/save/new-rule/new-skill`，只读写现有规则文件与技能的 `SKILL.md`，保存必须带读取时的哈希；`merge` 不接受 `contentFile`。GUI 的 `build` 仍只允许 `--check`，写构建产物、删除内容或从文件读取合并结果回到 CLI。
 - 操作日志只读、只追加；不要手工编辑或伪造日志记录。日志不保存文件正文、令牌或密钥，`log` 与 GUI 历史页都不会修改文件。
 - 诊断包只写 `state/diagnostics/`；不要把它当作脱敏文件直接公开，包内有本机路径与主机名，发送前先打开包内 `README.md` 复核。不要为了补充信息手工塞入机器档案正文、环境变量值或内容正文。
-- 内容文件被其他程序改动时，保存会被拒绝并要求重新加载；不要绕过哈希校验或直接覆盖文件。保存后自动重建构建，内置技能不能删除或取消 `builtin: true`。
+- 内容文件被其他程序改动时，保存会被拒绝并要求重新加载；不要绕过哈希校验或直接覆盖文件。保存后自动重建构建，内置技能不能删除、不能取消 `builtin: true`、也不能停用；`00-index.md` 不能停用。停用只改 `status` 字段，不要手工删文件或从索引里删掉整段来“模拟停用”。

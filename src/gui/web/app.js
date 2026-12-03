@@ -21,6 +21,7 @@ let contentSaved = '';
 let contentValidation = null;
 let contentNewKind = 'rule';
 let pendingContentCreate = null;
+let pendingContentToggle = null;
 let contentReadToken = 0;
 const customRemoved = new Set();
 const CUSTOM_TOOL_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -555,7 +556,9 @@ function renderGlobal(global) {
 
 function renderSkills(skills, applied) {
   if (!skills) return '<p class="muted">本次未规划技能 junction。</p>';
-  if (skills.skills.length === 0) return '<p class="muted">暂无自建技能。</p>';
+  if (skills.skills.length === 0 && (skills.summary?.remove ?? 0) === 0) {
+    return '<p class="muted">暂无启用的自建技能。</p>';
+  }
 
   const rows = [];
   for (const tool of skills.tools) {
@@ -596,6 +599,7 @@ function renderSkills(skills, applied) {
   const summary = skills.summary;
   const summaryText = [
     `${skills.applied ? '已创建' : '新建'} ${summary.create}`,
+    `移除停用 ${summary.remove ?? 0}`,
     `无变化 ${summary.unchanged}`,
     `冲突 ${summary.conflict}`,
     `跳过 ${summary.skipped}`,
@@ -3150,6 +3154,7 @@ function contentItemHtml(item) {
   if (item.isIndex) marks.push('<span class="content-mark">索引</span>');
   if (item.builtin) marks.push('<span class="content-mark">内置</span>');
   if (item.indexed === false) marks.push('<span class="content-mark warn">未登记</span>');
+  if (item.status === 'deprecated') marks.push('<span class="content-mark warn">已停用</span>');
 
   return `<button type="button" class="content-item${active ? ' active' : ''}" data-content-kind="${esc(
     item.kind
@@ -3177,11 +3182,15 @@ function paintContentEditor() {
     $('#content-save-box').hidden = true;
     $('#content-confirm').checked = false;
     $('#content-save').disabled = true;
+    $('#content-toggle').disabled = true;
+    $('#content-toggle').textContent = '停用';
+    resetContentToggle();
     return;
   }
 
   const meta = [contentSelection.file, `哈希 ${hashShort(contentSelection.fileHash)}`];
   if (contentSelection.kind === 'template') meta.push('入口模板 · 保存后需到部署页执行部署');
+  else meta.push(contentSelection.status === 'deprecated' ? '已停用' : '启用中');
   if (contentSelection.isIndex) meta.push('规则索引');
   if (contentSelection.builtin) meta.push('内置技能');
   $('#content-editor-title').textContent = `${
@@ -3194,7 +3203,21 @@ function paintContentEditor() {
   $('#content-dirty').hidden = !dirty;
   $('#content-validate').disabled = !dirty;
   $('#content-revert').disabled = !dirty;
+
+  const canToggle = contentSelection.kind !== 'template' && !contentSelection.isIndex;
+  $('#content-toggle').disabled = !canToggle;
+  $('#content-toggle').textContent =
+    contentSelection.status === 'deprecated' ? '启用' : '停用';
+  if (!canToggle) resetContentToggle();
+
   syncContentSave();
+}
+
+function resetContentToggle() {
+  pendingContentToggle = null;
+  $('#content-toggle-box').hidden = true;
+  $('#content-toggle-confirm').checked = false;
+  $('#content-toggle-apply').disabled = true;
 }
 
 function invalidateContentApply() {
@@ -3260,6 +3283,75 @@ function contentSaveValidationHtml(result) {
   return blocks.filter(Boolean).join('');
 }
 
+function contentStatusResultHtml(result) {
+  const tone =
+    result.status === 'preview' || result.status === 'applied' || result.status === 'unchanged'
+      ? 'ok'
+      : 'bad';
+  const blocks = [`<p class="notice ${tone}">${esc(result.reason)}</p>`];
+  if (result.indexFile) {
+    blocks.push(
+      `<p class="hint">规则索引：${result.indexChanged ? '将同步更新阅读顺序与文件职责' : '无需调整'}（<code>${esc(
+        result.indexFile
+      )}</code>）</p>`
+    );
+  }
+  blocks.push(contentIssueList(result.lint?.errors, '错误'));
+  blocks.push(contentIssueList(result.lint?.warnings, '提醒'));
+  if (result.build?.contentHash) {
+    blocks.push(`<p class="hint">构建：<code>${esc(hashShort(result.build.contentHash))}</code></p>`);
+  }
+  return blocks.filter(Boolean).join('');
+}
+
+async function previewContentToggle() {
+  clearError();
+  if (!contentSelection) throw new Error('请先选择规则或技能');
+  if (isContentDirty()) throw new Error('当前修改尚未保存；先保存或放弃修改，再切换状态');
+  const next = contentSelection.status === 'deprecated' ? 'active' : 'deprecated';
+  const result = await api('content', {
+    positionals: ['status', contentSelection.kind, contentSelection.name],
+    status: next,
+    expectedFileHash: contentSelection.fileHash
+  });
+  $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
+
+  if (result.canApply) {
+    pendingContentToggle = {
+      kind: contentSelection.kind,
+      name: contentSelection.name,
+      status: next,
+      expectedFileHash: contentSelection.fileHash
+    };
+    const label = next === 'deprecated' ? '已停用' : '启用';
+    $('#content-toggle-target').textContent = `将把 ${contentSelection.name} 改为“${label}”${
+      result.indexChanged ? '，并同步规则索引' : ''
+    }；写入后重建构建。`;
+    $('#content-toggle-confirm').checked = false;
+    $('#content-toggle-apply').disabled = true;
+    $('#content-toggle-box').hidden = false;
+  } else {
+    resetContentToggle();
+  }
+}
+
+async function applyContentToggle() {
+  if (!pendingContentToggle) throw new Error('请先预演状态变更');
+  const result = await api(
+    'content',
+    {
+      positionals: ['status', pendingContentToggle.kind, pendingContentToggle.name],
+      status: pendingContentToggle.status,
+      expectedFileHash: pendingContentToggle.expectedFileHash,
+      apply: true
+    },
+    true
+  );
+  $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
+  resetContentToggle();
+  await loadContentPage();
+}
+
 async function loadContentPage() {
   clearError();
   const result = await api('content', { positionals: ['list'] });
@@ -3297,6 +3389,8 @@ async function selectContentFile(kind, name) {
   contentSelection = result;
   contentSaved = result.content;
   contentValidation = null;
+  pendingContentToggle = null;
+  $('#content-toggle-box').hidden = true;
   $('#content-editor').value = result.content;
   $('#content-confirm').checked = false;
   $('#content-save-box').hidden = true;
@@ -3867,6 +3961,25 @@ function bindEvents() {
       .finally(paintContentEditor);
   });
   $('#content-confirm').addEventListener('change', syncContentSave);
+  $('#content-toggle').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, previewContentToggle)
+      .catch((error) => {
+        showError(error);
+        resetContentToggle();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-toggle-confirm').addEventListener('change', () => {
+    $('#content-toggle-apply').disabled = !$('#content-toggle-confirm').checked;
+  });
+  $('#content-toggle-apply').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, applyContentToggle)
+      .catch((error) => {
+        showError(error);
+        resetContentToggle();
+      })
+      .finally(paintContentEditor);
+  });
   $('#content-save').addEventListener('click', (event) => {
     withBusy(event.currentTarget, applyContentSave)
       .catch((error) => {
@@ -3912,7 +4025,7 @@ function bindEvents() {
 
 async function init() {
   $('#cli-hint').textContent =
-    'CLI 等价命令：aiwb deploy / aiwb merge <工具 id> / aiwb uninstall / aiwb scan / aiwb attach <项目路径> / aiwb detach <项目路径> / aiwb content lint / aiwb content list / aiwb content read <类型> <名称> / aiwb content save <类型> <名称> --content-file <路径> --apply / aiwb content new-rule <slug> --build / aiwb content new-skill <名称> --description "触发场景" --build / aiwb settings show / aiwb settings set <设置项=值> --apply / aiwb backup list / aiwb backup create / aiwb backup prune / aiwb backup restore / aiwb log / aiwb diagnose --zip';
+    'CLI 等价命令：aiwb deploy / aiwb merge <工具 id> / aiwb uninstall / aiwb scan / aiwb attach <项目路径> / aiwb detach <项目路径> / aiwb content lint / aiwb content list / aiwb content read <类型> <名称> / aiwb content save <类型> <名称> --content-file <路径> --apply / aiwb content status <类型> <名称> --status active|deprecated --expected-hash <哈希> --apply / aiwb content new-rule <slug> --build / aiwb content new-skill <名称> --description "触发场景" --build / aiwb settings show / aiwb settings set <设置项=值> --apply / aiwb backup list / aiwb backup create / aiwb backup prune / aiwb backup restore / aiwb log / aiwb diagnose --zip';
   if (!token) {
     setConn(false, '缺少令牌');
     showError('地址缺少访问令牌，请使用 aiwb gui 输出的完整地址打开。');
