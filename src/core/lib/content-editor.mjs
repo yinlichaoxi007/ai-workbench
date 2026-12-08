@@ -10,10 +10,12 @@ import { acquireLock } from './lock.mjs';
 import { recordOperations } from './operation-log.mjs';
 import { toPosixPath } from './paths.mjs';
 import { insertRuleInIndex, removeRuleFromIndex } from './scaffold.mjs';
+import { ruleSourceDirs } from './rule-sources.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
 
 const KIND_LABELS = { rule: '规则', skill: '技能', template: '入口模板' };
 const RULE_NAME_PATTERN = /^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const LOCAL_RULE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** 可编辑的入口模板白名单；路径由白名单拼接，不接受任意文件名。 */
 const TEMPLATE_NAMES = new Set([
@@ -55,6 +57,8 @@ export function listContent(repoRoot) {
       rules.push({
         kind: 'rule',
         name,
+        scope: 'repo',
+        tracked: true,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
         status,
@@ -65,6 +69,40 @@ export function listContent(repoRoot) {
       });
     }
   }
+
+  const localRulesSource = ruleSourceDirs(repoRoot).find((source) => source.scope === 'local');
+  if (localRulesSource) {
+    for (const fileName of listNames(localRulesSource.dir, 'file')) {
+      const name = fileName.replace(/\.md$/, '');
+      if (!fileName.endsWith('.md') || !LOCAL_RULE_NAME_PATTERN.test(name)) continue;
+      const filePath = path.join(localRulesSource.dir, fileName);
+      const buffer = fs.readFileSync(filePath);
+      const text = decodeUtf8(buffer, filePath);
+      let status = 'active';
+      try {
+        status = readContentStatus(text);
+      } catch {
+        status = 'deprecated';
+      }
+      rules.push({
+        kind: 'rule',
+        name,
+        scope: 'local',
+        tracked: false,
+        file: toPosixPath(path.relative(repoRoot, filePath)),
+        title: firstHeading(text) || name,
+        status,
+        active: status !== 'deprecated',
+        fileHash: sha256(buffer),
+        isIndex: false,
+        indexed: true
+      });
+    }
+  }
+  rules.sort((a, b) => {
+    if (a.scope !== b.scope) return a.scope === 'repo' ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
 
   for (const source of skillSourceDirs(repoRoot)) {
     for (const name of listNames(source.dir, 'directory')) {
@@ -148,6 +186,8 @@ export function readContent(repoRoot, params = {}) {
   return {
     kind: target.kind,
     name: target.name,
+    scope: target.scope ?? null,
+    tracked: target.tracked ?? null,
     title: firstHeading(content) || target.name,
     file: toPosixPath(path.relative(repoRoot, target.filePath)),
     content,
@@ -330,7 +370,8 @@ export function setContentStatus(ctx, params = {}) {
     });
   }
 
-  const ruleIndex = target.kind === 'rule' ? ruleIndexPaths(ctx.repoRoot) : null;
+  const ruleIndex =
+    target.kind === 'rule' && target.scope === 'repo' ? ruleIndexPaths(ctx.repoRoot) : null;
   const indexOriginal = ruleIndex ? decodeUtf8(fs.readFileSync(ruleIndex.path), ruleIndex.path) : null;
   let indexNext = indexOriginal;
   if (ruleIndex) {
@@ -513,12 +554,26 @@ function resolveContentFile(repoRoot, kind, name) {
 
   const value = String(name ?? '').trim();
   if (kind === 'rule') {
-    if (!RULE_NAME_PATTERN.test(value)) {
-      throw new Error('规则名称应为“两位编号-小写短横线”，例如 04-storage');
+    if (RULE_NAME_PATTERN.test(value)) {
+      const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
+      if (!fs.existsSync(filePath)) {
+        throw new Error(
+          `找不到规则文件：content/rules/${value}.md；本机规则不带两位编号，名称形如 local-notes`
+        );
+      }
+      return { repoRoot, kind, name: value, scope: 'repo', tracked: true, filePath };
     }
-    const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
-    if (!fs.existsSync(filePath)) throw new Error(`找不到规则文件：content/rules/${value}.md`);
-    return { repoRoot, kind, name: value, filePath };
+
+    if (!LOCAL_RULE_NAME_PATTERN.test(value)) {
+      throw new Error(
+        '规则名称应为“两位编号-小写短横线”（仓库规则）或“小写短横线”（本机规则），例如 04-storage 或 local-notes'
+      );
+    }
+    const filePath = path.join(repoRoot, 'local', 'rules', `${value}.md`);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`找不到规则文件：content/rules/${value}.md 或 local/rules/${value}.md`);
+    }
+    return { repoRoot, kind, name: value, scope: 'local', tracked: false, filePath };
   }
 
   if (kind === 'template') {
@@ -556,6 +611,8 @@ function baseResult(target, fileHash) {
     subcommand: 'save',
     kind: target.kind,
     name: target.name,
+    scope: target.scope ?? null,
+    tracked: target.tracked ?? null,
     label: KIND_LABELS[target.kind],
     file: toPosixPath(path.relative(target.repoRoot, target.filePath)),
     fileHash

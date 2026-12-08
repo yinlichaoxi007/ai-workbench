@@ -2,20 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile } from './fs-safe.mjs';
 import { toPosixPath } from './paths.mjs';
+import { normalizeRuleScope } from './rule-sources.mjs';
 import { normalizeSkillScope } from './skill-sources.mjs';
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 
 /**
- * 新建规则文件，并登记到 00-index.md 的阅读顺序和文件职责表。
+ * 新建规则文件。仓库规则自动编号并登记 00-index.md；
+ * 本机规则写到 local/rules/，不编号、不登记索引，构建时由入口自动列出。
  * @param {string} repoRoot 仓库根目录
- * @param {{slug?: string, title?: string, dryRun?: boolean}} params 规则参数
+ * @param {{slug?: string, title?: string, scope?: string, dryRun?: boolean}} params 规则参数
  * @returns {object} 创建结果
  */
 export function createRule(repoRoot, params = {}) {
   const slug = String(params.slug ?? '').trim();
   assertSlug(slug, '规则');
+  const scope = normalizeRuleScope(params.scope);
+  if (scope === 'local') return createLocalRule(repoRoot, slug, params);
 
   const rulesDir = path.join(repoRoot, 'content', 'rules');
   if (!fs.existsSync(rulesDir)) {
@@ -64,11 +68,46 @@ export function createRule(repoRoot, params = {}) {
   return {
     subcommand: 'new-rule',
     dryRun,
+    scope: 'repo',
     file: toPosixPath(path.relative(repoRoot, path.join(rulesDir, fileName))),
     path: path.join(rulesDir, fileName),
     indexFile: toPosixPath(path.relative(repoRoot, indexPath)),
     readingOrderUpdated: updated.readingOrder,
     dutyTableUpdated: updated.dutyTable,
+    content
+  };
+}
+
+function createLocalRule(repoRoot, slug, params) {
+  if (/^\d{2}-/.test(slug)) {
+    throw new Error('本机规则名称不要使用两位编号前缀，编号只用于仓库规则');
+  }
+
+  const rulesDir = path.join(repoRoot, 'local', 'rules');
+  const fileName = `${slug}.md`;
+  const filePath = path.join(rulesDir, fileName);
+  if (fs.existsSync(filePath)) {
+    throw new Error(`规则已存在：local/rules/${fileName}`);
+  }
+
+  const title = singleLine(params.title) || slug;
+  const content = ruleTemplate(title);
+  const dryRun = params.dryRun === true;
+
+  if (!dryRun) {
+    fs.mkdirSync(rulesDir, { recursive: true });
+    atomicWriteFile(filePath, content, 'utf8');
+  }
+
+  return {
+    subcommand: 'new-rule',
+    dryRun,
+    scope: 'local',
+    file: toPosixPath(path.relative(repoRoot, filePath)),
+    path: filePath,
+    indexFile: null,
+    readingOrderUpdated: false,
+    dutyTableUpdated: false,
     content
   };
 }

@@ -54,15 +54,23 @@ node scripts/install-global.mjs --apply
 
 ## 新增或修改规则
 
-1. 新增规则运行 `content new-rule <slug> --title "标题"`：自动取下一个两位编号，并在 `00-index.md` 的阅读顺序和文件职责表登记。
-2. 也可以手工新建 `content/rules/<编号>-<短横线名称>.md`，但要同时补 `00-index.md`，否则 `content lint` 会报错。
-3. 修改规则只改 `content/rules/` 下的正文，不要改各 AI 工具目录中的入口副本。
-4. 只有“每次都必须遵守”的条目才同步到 `content/templates/entry-essentials.md`；入口不放规则全文。
-5. 运行 `content lint`，确认命名、编号、索引和路径合规。
-6. 运行 `build`，检查 `dist/ENTRY.md` 的索引和最小铁律。
-7. 运行 `deploy --dry-run`，确认将影响的工具和动作；有 `manual` 时先处理原因。
-8. 运行 `deploy --apply`；写入前自动备份，失败会回滚当前文件并停止后续目标。
-9. 部署完运行 `status` 与 `doctor`，再用各工具新会话抽检。
+规则分两类来源，判定标准是**是否所有机器都适用**：
+
+| 来源 | 位置 | 是否进仓库 | 适用 |
+|---|---|---|---|
+| 仓库规则 | `content/rules/<编号>-<名称>.md` | 是，随仓库分发 | 跨机器通用的约定 |
+| 本机规则 | `local/rules/<名称>.md` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只在本机生效的补充约定（本机环境、特定项目、临时口径） |
+
+1. 新增仓库规则运行 `content new-rule <slug> --title "标题"`：自动取下一个两位编号，并在 `00-index.md` 的阅读顺序和文件职责表登记。
+2. 新增本机规则运行 `content new-rule <slug> --title "标题" --local`：写到 `local/rules/`，不编号、不登记索引，构建时自动列入入口的「本机规则」小节；与仓库规则冲突时以本机规则为准。GUI 内容页新建时默认勾选“建到本机目录”，取消勾选才建仓库规则或技能。
+3. 也可以手工新建 `content/rules/<编号>-<短横线名称>.md`，但要同时补 `00-index.md`，否则 `content lint` 会报错；本机规则手工放 `local/rules/<小写短横线名称>.md` 即可，文件名不要带两位编号，也不要叫 `00-index.md`。
+4. 修改规则只改对应来源目录下的正文，不要改各 AI 工具目录中的入口副本；本机规则允许写盘符路径，仓库规则不允许。
+5. 只有“每次都必须遵守”的条目才同步到 `content/templates/entry-essentials.md`；入口不放规则全文。
+6. 运行 `content lint`，确认命名、编号、索引和路径合规。
+7. 运行 `build`，检查 `dist/ENTRY.md` 的索引、最小铁律与本机规则小节。
+8. 运行 `deploy --dry-run`，确认将影响的工具和动作；有 `manual` 时先处理原因。
+9. 运行 `deploy --apply`；写入前自动备份，失败会回滚当前文件并停止后续目标。
+10. 部署完运行 `status` 与 `doctor`，再用各工具新会话抽检。
 
 ## 新增或修改技能
 
@@ -75,7 +83,7 @@ node scripts/install-global.mjs --apply
 
 进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再迁移。
 
-1. 新增运行 `content new-skill <name> --description "触发场景"`；本机技能加 `--local`。名称只能用小写字母、数字和短横线。
+1. 新增运行 `content new-skill <name> --description "触发场景"`；本机技能加 `--local`。GUI 新建技能默认勾选“建到本机目录”，取消勾选才写 `content/skills/`。名称只能用小写字母、数字和短横线。
 2. 每个技能一个目录加 `SKILL.md`，可带 `scripts/`、`references/` 等资源；两类来源目录结构完全一致。
 3. `SKILL.md` 的 frontmatter 必须有 `name` 和 `description`，且 `name` 与目录名一致；`description` 写清什么时候使用。
 4. 两类技能都不要写本机盘符绝对路径；需要本机地址、路径时从机器档案取。仓库技能违反会被 `content lint` 拒绝，本机技能只提醒。
@@ -86,10 +94,10 @@ node scripts/install-global.mjs --apply
 
 ## 编辑现有内容
 
-1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。
+1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、来源（仓库/本机）、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。规则名称带两位编号时命中 `content/rules`，不带编号时命中 `local/rules`。
 2. 修改后用 `content save <rule|skill> <名称> --content-file <路径>` 预演：只按提交正文运行内容校验，不写文件。
 3. 预演通过后，带 `--expected-hash <读取时的哈希>` 与 `--apply` 写入。服务端会复核文件未被其他程序改动，写后再次校验并重建 `dist/`；任一步失败恢复原文件与构建。
-4. 只支持现有规则文件和技能的 `SKILL.md`；不支持删除、改名、迁移或编辑机器档案。内置技能不能去掉 `builtin: true`。
+4. 只支持现有规则文件（`content/rules` 与 `local/rules`）和两类来源技能的 `SKILL.md`；不支持删除、改名、迁移或编辑机器档案。内置技能不能去掉 `builtin: true`。
 5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。
 
 ## 启用与停用内容

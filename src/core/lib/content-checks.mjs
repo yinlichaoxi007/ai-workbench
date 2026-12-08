@@ -3,12 +3,14 @@ import path from 'node:path';
 import { readContentStatus, normalizeContentStatus } from './content-status.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { toPosixPath } from './paths.mjs';
+import { ruleSourceDirs } from './rule-sources.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
 
 /** 必须存在且标记 builtin: true 的技能；删除或改名只能通过仓库维护。 */
 export const REQUIRED_BUILTIN_SKILLS = ['aiwb'];
 
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
+const LOCAL_RULE_FILE_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_REFERENCE_PATTERN = /`(\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md)`/g;
 const ABSOLUTE_PATH_PATTERN = /(?:^|[^A-Za-z0-9_])[A-Za-z]:[\\/]/;
@@ -26,7 +28,8 @@ const ALLOWED_PLACEHOLDERS = new Set([
   'globalWorkbench',
   'referenceDirs',
   'skillsList',
-  'entryPath'
+  'entryPath',
+  'localRulesSection'
 ]);
 const TEMPLATE_NAMES = new Set([
   'entry-header',
@@ -49,6 +52,7 @@ export function lintContent(repoRoot, options = {}) {
   const rules = lintRules(repoRoot, errors, warnings, overrides);
   const skills = lintSkills(repoRoot, errors, warnings, overrides);
   const templates = lintTemplates(repoRoot, errors, warnings, overrides);
+  lintLocalRulesEntry(repoRoot, rules, warnings, overrides);
 
   return { ok: errors.length === 0, errors, warnings, rules, skills, templates };
 }
@@ -94,7 +98,10 @@ function lintTemplates(repoRoot, errors, warnings, overrides) {
 }
 
 function lintRules(repoRoot, errors, warnings, overrides) {
-  const rulesDir = path.join(repoRoot, 'content', 'rules');
+  const sources = ruleSourceDirs(repoRoot, { includeMissing: true });
+  const repoSource = sources.find((source) => source.scope === 'repo');
+  const localSource = sources.find((source) => source.scope === 'local');
+  const rulesDir = repoSource.dir;
   if (!fs.existsSync(rulesDir)) {
     errors.push(issue('rules', rulesDir, '缺少 content/rules 目录'));
     return [];
@@ -149,7 +156,7 @@ function lintRules(repoRoot, errors, warnings, overrides) {
       errors.push(issue('rules', filePath, '未在 00-index.md 的阅读顺序或文件职责中登记'));
     }
 
-    rules.push({ file: fileName, indexed, status });
+    rules.push({ file: fileName, indexed, status, scope: repoSource.scope, tracked: true });
   }
 
   for (const match of indexText.matchAll(RULE_REFERENCE_PATTERN)) {
@@ -158,11 +165,80 @@ function lintRules(repoRoot, errors, warnings, overrides) {
     }
   }
 
+  if (localSource && fs.existsSync(localSource.dir)) {
+    rules.push(...lintLocalRules(repoRoot, localSource, errors, overrides));
+  }
+
   if (rules.length === 0) {
     warnings.push(issue('rules', rulesDir, '当前没有规则文件'));
   }
 
   return rules;
+}
+
+function lintLocalRules(repoRoot, source, errors, overrides) {
+  const fileNames = fs
+    .readdirSync(source.dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => entry.name)
+    .sort();
+  const rules = [];
+
+  for (const fileName of fileNames) {
+    const filePath = path.join(source.dir, fileName);
+    const name = fileName.replace(/\.md$/, '');
+    const match = LOCAL_RULE_FILE_PATTERN.exec(fileName);
+
+    if (name === '00-index') {
+      errors.push(
+        issue('rules', filePath, '本机规则不要使用 00-index.md，索引只属于仓库规则 content/rules')
+      );
+    } else if (/^\d{2}-/.test(name)) {
+      errors.push(
+        issue('rules', filePath, '本机规则文件名不要带两位编号前缀，编号只用于仓库规则')
+      );
+    } else if (!match) {
+      errors.push(
+        issue('rules', filePath, '本机规则文件名应为“小写短横线.md”，例如 local-notes.md')
+      );
+    }
+
+    const text = readText(repoRoot, filePath, overrides);
+    let status = 'active';
+    try {
+      status = readContentStatus(text);
+    } catch (error) {
+      errors.push(issue('rules', filePath, error.message));
+    }
+
+    // 本机规则服务于本机环境，允许写盘符路径；入口只列标题与文件位置。
+    rules.push({
+      file: `local/rules/${fileName}`,
+      indexed: true,
+      status,
+      scope: source.scope,
+      tracked: false
+    });
+  }
+
+  return rules;
+}
+
+function lintLocalRulesEntry(repoRoot, rules, warnings, overrides) {
+  const activeLocal = rules.filter((rule) => rule.scope === 'local' && rule.status !== 'deprecated');
+  if (activeLocal.length === 0) return;
+
+  const templatePath = path.join(repoRoot, 'content', 'templates', 'entry-index.md');
+  if (!fs.existsSync(templatePath)) return;
+  if (readText(repoRoot, templatePath, overrides).includes('{{localRulesSection}}')) return;
+
+  warnings.push(
+    issue(
+      'templates',
+      templatePath,
+      '入口模板缺少 {{localRulesSection}}，本机规则不会出现在入口；恢复该占位符或删除本机规则'
+    )
+  );
 }
 
 function lintSkills(repoRoot, errors, warnings, overrides) {

@@ -739,7 +739,7 @@ enabled: true
 ### 5.3 部署流程
 
 1. `detect`：探测已安装工具、配置根、入口是否已存在、有无同名文件。
-2. `build`：读取 `content/rules/*`、`content/templates/*`、`content/skills/*`、`machines/<主机名>.md`，合成 `dist/ENTRY.md` 和 `dist/manifest.json`。
+2. `build`：读取 `content/rules/*`、`content/templates/*`、`content/skills/*`、存在时的 `local/rules/*` 与 `local/skills/*`、`machines/<主机名>.md`，合成 `dist/ENTRY.md` 和 `dist/manifest.json`。
 3. `preview`：逐目标列出动作（新建 / 追加 / 更新块 / 跳过 / 需人工合并）和原因；无 `--tool` 时同时预演全局工作台目录与脚本 junction，并规划各工具的技能 junction。
 4. `lock`：`--apply` 获取 `state/locks/deploy.lock`；已有未超时锁时拒绝，超时锁按陈旧锁接管。
 5. `backup`：全局工作台冲突时不写任何内容；否则安装缺失目录与 junction，逐目标写入前备份到 `state/backups/<工具>/<时间戳>/`，记录 manifest。
@@ -832,7 +832,14 @@ enabled: true
 
 ## 六、内容规划
 
-### 6.1 通用规则（`content/rules/`）
+### 6.1 通用规则（`content/rules/` 与 `local/rules/`）
+
+规则分两类来源：
+
+- `content/rules/`：仓库真源，进版本管理、随仓库分发，文件名带两位编号并登记 `00-index.md` 的阅读顺序与文件职责表。
+- `local/rules/`：本机补充规则，`local/` 整目录被 `.gitignore` 忽略，不进仓库、不分发；不编号、不登记索引，构建时自动列入入口的「本机规则」小节，与仓库规则冲突时以本机规则为准。文件名只允许小写短横线，不能带两位编号前缀，也不能占用 `00-index.md`。
+
+本机规则允许写盘符绝对路径（本来就服务于本机环境），仓库规则仍禁止。没有本机规则时入口不生成该小节，避免给其他用户增加空段落。
 
 | 文件 | 内容 | 主要来源 |
 |---|---|---|
@@ -976,7 +983,7 @@ guiPort: 0
 |---|---|---|
 | `aiwb detect` | 探测工具与路径 | `--json` |
 | `aiwb build` | 合成 `dist/ENTRY.md` | `--check` |
-| `aiwb content` | 校验、列出、读取、编辑内容与生成规则/技能骨架 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `new-rule <slug>` / `new-skill <name> --description "..."` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
+| `aiwb content` | 校验、列出、读取、编辑内容与生成规则/技能骨架 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
 | `aiwb deploy` | 部署入口 | `--dry-run` / `--apply` / `--tool <id>` |
 | `aiwb status` | 部署状态矩阵 | `--json` |
 | `aiwb doctor` | 健康检查/漂移检测 | `--fix` / `--parity` / `--json` |
@@ -1106,7 +1113,7 @@ guiPort: 0
 
 - 只监听 `127.0.0.1`，默认随机端口，启动时生成一次性 token；页面地址和 API 请求都必须携带 token。
 - 服务端只放行动作白名单和固定参数；`build` 仅允许 `--check`，`backup` 仅允许 `list` / `create` / `prune` / `restore`，`deploy` / `merge` / `content save` / `attach` / `detach` / `settings` 不允许同时出现 apply 与 dryRun。`merge` 与 `content` 都拒绝 `contentFile`，内容只能由页面提交。
-- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md` 与 `content/skills/<名称>/SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
+- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
 - `settings` 只接受 `show` / `set` / `unset`；`changes` 必须是键值对象，只允许字符串、数字、布尔值和 `null`，最多 200 项，键名按设置模型校验（含 `customTools.<id>.<字段>`）；`expectedFileHash` 必须是完整 SHA-256。查看设置不接收 `changes` 或 `apply`。
 - `attach` / `detach` 只接受机器档案允许范围内的项目绝对路径（项目父级直接子仓库或项目清单），GUI 的 `scan` 不接收自定义根目录。
 - `diagnose` 只写 `state/diagnostics/`；GUI 仅允许 `zip: true`，不接受 `apply` / `dryRun`，且必须由页面确认。诊断包不读取机器档案正文、环境变量值、规则/技能/入口正文或令牌，但会包含本机绝对路径与主机名，README 中写明发送前需自行复核。
@@ -1245,7 +1252,7 @@ guiPort: 0
 - 改机器路径/项目清单：只改 `machines/<主机名>.md` → 同上；改“全局工作台”后重新运行 `aiwb deploy --apply`（或 `node scripts/install-global.mjs --apply`）。
 - 新增可部署脚本：放 `content/scripts/` → `aiwb deploy --dry-run` 或 `node scripts/install-global.mjs` 预演 → 提交；junction 实时生效，新增文件不需要重新安装。
 - 新增/修改工具入口：改 `adapters/targets.json` 和 `src/core/targets/<tool>.mjs` → 跑集成测试 → `deploy --dry-run` → `deploy --apply`。
-- 新增规则：`aiwb content new-rule <slug>`（自动编号并登记 `00-index.md`）→ 补正文 → `content lint` → build → deploy。
+- 新增规则：`aiwb content new-rule <slug>`（自动编号并登记 `00-index.md`）→ 补正文 → `content lint` → build → deploy；只在本机生效的规则加 `--local`，写到 `local/rules/`，不编号、不登记索引。
 - 新增技能：`aiwb content new-skill <name> --description "触发场景"` → 补正文 → `content lint` → build → deploy（自动更新索引并创建或复用技能 junction）。
 - 删除技能：先确认链接指向本仓库，再从各工具技能目录移除该技能 junction（`uninstall` 只提供整体清理，不按技能删除），然后删 `content/skills/` 目录并重新 `deploy`；内置技能 `aiwb` 不允许删除；不要直接删用户目录里的真实技能。
 - 工具升级后：`aiwb detect` + `doctor`，检查入口路径是否失效。

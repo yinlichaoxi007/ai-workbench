@@ -366,6 +366,7 @@ function sanitizeParams(raw) {
     apply: input.apply === true,
     dryRun: input.dryRun === true,
     build: input.build === true,
+    local: input.local === true,
     zip: input.zip === true,
     force: input.force === true,
     parity: input.parity === true,

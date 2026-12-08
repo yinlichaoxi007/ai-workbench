@@ -9,7 +9,7 @@
 - 资料目录：
 {{referenceDirs}}
 
-## 技能
+{{localRulesSection}}## 技能
 
 {{skillsList}}
 

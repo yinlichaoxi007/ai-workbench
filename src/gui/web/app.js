@@ -3151,6 +3151,7 @@ function contentItemHtml(item) {
     contentSelection && contentItemMatches(contentSelection, item.kind, item.name);
   const marks = [];
   if (item.kind === 'template') marks.push('<span class="content-mark">入口</span>');
+  if (item.scope === 'local') marks.push('<span class="content-mark">本机，不进仓库</span>');
   if (item.isIndex) marks.push('<span class="content-mark">索引</span>');
   if (item.builtin) marks.push('<span class="content-mark">内置</span>');
   if (item.indexed === false) marks.push('<span class="content-mark warn">未登记</span>');
@@ -3191,6 +3192,7 @@ function paintContentEditor() {
   const meta = [contentSelection.file, `哈希 ${hashShort(contentSelection.fileHash)}`];
   if (contentSelection.kind === 'template') meta.push('入口模板 · 保存后需到部署页执行部署');
   else meta.push(contentSelection.status === 'deprecated' ? '已停用' : '启用中');
+  if (contentSelection.scope === 'local') meta.push('本机内容，不进仓库');
   if (contentSelection.isIndex) meta.push('规则索引');
   if (contentSelection.builtin) meta.push('内置技能');
   $('#content-editor-title').textContent = `${
@@ -3531,9 +3533,10 @@ function openContentNewDialog(kind) {
     ? '例如 storage-tips（不用写编号）'
     : '例如 release-check';
   $('#content-new-description-row').hidden = isRule;
+  $('#content-new-local').checked = true;
   $('#content-new-hint').textContent = isRule
-    ? '规则会自动分配下一个两位编号，并登记到 content/rules/00-index.md 的阅读顺序与文件职责表。'
-    : '技能会创建 content/skills/<名称>/SKILL.md；名称即技能标识，创建后不能改名，部署时会按此目录创建 junction。';
+    ? '默认建到本机目录 local/rules：不编号、不登记 00-index.md，构建时自动列入入口；取消勾选则写到 content/rules，自动分配两位编号并登记索引。'
+    : '默认建到本机目录 local/skills：不进仓库、不分发；取消勾选则创建 content/skills/<名称>/SKILL.md。名称即技能标识，创建后不能改名，部署时按目录创建 junction。';
   $('#content-new-error').hidden = true;
   $('#content-new-error').textContent = '';
   resetContentNewPreview();
@@ -3570,31 +3573,40 @@ async function previewContentCreate() {
   const isRule = contentNewKind === 'rule';
   const title = $('#content-new-title').value.trim();
   const description = isRule ? '' : $('#content-new-description').value.trim();
+  const local = $('#content-new-local').checked;
   const result = await api('content', {
     positionals: [isRule ? 'new-rule' : 'new-skill', name],
     title: title || undefined,
     description: isRule ? undefined : description,
+    local,
     dryRun: true
   });
   if (
     name !== $('#content-new-name').value.trim() ||
     title !== $('#content-new-title').value.trim() ||
-    description !== (isRule ? '' : $('#content-new-description').value.trim())
+    description !== (isRule ? '' : $('#content-new-description').value.trim()) ||
+    local !== $('#content-new-local').checked
   ) {
     return;
   }
 
-  pendingContentCreate = { kind: contentNewKind, name, title, description };
+  pendingContentCreate = { kind: contentNewKind, name, title, description, local };
   const lines = [
     `<p class="notice ok">预演通过：将创建 ${esc(result.file)}${
-      isRule ? '，并登记规则索引' : ''
-    }。</p>`
+      local ? '（本机，不进仓库）' : ''
+    }${isRule && !local ? '，并登记规则索引' : ''}。</p>`
   ];
-  if (isRule) {
+  if (isRule && !local) {
     lines.push(
       `<p class="hint">索引：${
         result.readingOrderUpdated ? '将登记阅读顺序' : '未找到阅读顺序'
       }；${result.dutyTableUpdated ? '将补文件职责表' : '未找到文件职责表'}。</p>`
+    );
+  } else if (local) {
+    lines.push(
+      isRule
+        ? '<p class="hint">本机规则不编号、不登记 00-index.md；构建时会列入入口的「本机规则」小节，部署后生效。</p>'
+        : '<p class="hint">本机技能写到 local/skills，不随仓库分发；部署时与仓库技能一样接入技能目录。</p>'
     );
   }
   lines.push(
@@ -3612,7 +3624,7 @@ async function previewContentCreate() {
 async function createContentFromDialog() {
   if (!pendingContentCreate) throw new Error('请先预演新建');
 
-  const { kind, name, title, description } = pendingContentCreate;
+  const { kind, name, title, description, local } = pendingContentCreate;
   const isRule = kind === 'rule';
   const result = await api(
     'content',
@@ -3620,6 +3632,7 @@ async function createContentFromDialog() {
       positionals: [isRule ? 'new-rule' : 'new-skill', name],
       title,
       description: isRule ? undefined : description,
+      local,
       build: true
     },
     true
@@ -4021,6 +4034,7 @@ function bindEvents() {
   ]) {
     $(selector).addEventListener('input', handleContentNewFieldChange);
   }
+  $('#content-new-local').addEventListener('change', handleContentNewFieldChange);
 }
 
 async function init() {

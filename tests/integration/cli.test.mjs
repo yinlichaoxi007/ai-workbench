@@ -1390,6 +1390,95 @@ test('content 列表、读取、预演、保存与新建会写回并重建构建
   assert.equal(JSON.parse(lint.stdout).ok, true);
 });
 
+test('content new-rule --local 写入本机规则目录并进入入口', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+
+  const created = runSandboxCli(sandbox, [
+    'content',
+    'new-rule',
+    'local-notes',
+    '--local',
+    '--title',
+    '本机备注',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(created.status, 0, created.stderr);
+  const newRule = JSON.parse(created.stdout);
+  assert.equal(newRule.scope, 'local');
+  assert.equal(newRule.file, 'local/rules/local-notes.md');
+  assert.equal(newRule.indexFile, null);
+  assert.equal(newRule.readingOrderUpdated, false);
+  assert.equal(newRule.build.rebuilt, true);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'local-notes.md')), true);
+
+  const indexText = fs.readFileSync(
+    path.join(sandbox.repo, 'content', 'rules', '00-index.md'),
+    'utf8'
+  );
+  assert.equal(indexText.includes('local-notes'), false);
+  const entryPath = path.join(sandbox.repo, 'dist', 'ENTRY.md');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /## 本机规则/);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /`local\/rules\/local-notes\.md`：本机备注/);
+
+  const listed = JSON.parse(runSandboxCli(sandbox, ['content', 'list', '--json']).stdout);
+  const rule = listed.rules.find((item) => item.name === 'local-notes');
+  assert.equal(rule.scope, 'local');
+  assert.equal(rule.tracked, false);
+  assert.equal(rule.indexed, true);
+
+  const read = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', 'local-notes', '--json']).stdout
+  );
+  assert.equal(read.scope, 'local');
+  assert.equal(read.file, 'local/rules/local-notes.md');
+
+  const next = `${read.content.trimEnd()}\n- 本机路径：D:\\project\\demo；只在本机生效。\n`;
+  const contentFile = path.join(sandbox.repo, '_tmp-local-rule.md');
+  fs.writeFileSync(contentFile, next, 'utf8');
+  const saved = runSandboxCli(sandbox, [
+    'content',
+    'save',
+    'rule',
+    'local-notes',
+    '--content-file',
+    contentFile,
+    '--expected-hash',
+    read.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).status, 'applied');
+  assert.equal(
+    fs.readFileSync(path.join(sandbox.repo, 'local', 'rules', 'local-notes.md'), 'utf8'),
+    next
+  );
+
+  const current = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', 'local-notes', '--json']).stdout
+  );
+  const disabled = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'rule',
+    'local-notes',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    current.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.equal(JSON.parse(disabled.stdout).status, 'applied');
+  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('local-notes'), false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+});
+
 test('content status 停用技能后入口不再列出，可重新启用', machineSkip, (t) => {
   const sandbox = makeSandbox(t);
   assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);

@@ -205,7 +205,8 @@ export const actions = [
   {
     id: 'content',
     title: '内容维护',
-    description: '查看、校验并编辑规则与技能，切换启用/停用状态，生成新内容后重建构建',
+    description:
+      '查看、校验并编辑规则与技能，切换启用/停用状态，生成新内容后重建构建；规则与技能都分仓库和本机两类来源',
     cli: {
       command: 'content',
       options: [
@@ -236,7 +237,7 @@ export const actions = [
         { name: 'title', type: 'text', label: '标题' },
         { name: 'description', type: 'text', label: '技能触发场景' },
         { name: 'status', type: 'select', label: '状态', options: ['active', 'deprecated'] },
-        { name: 'local', type: 'boolean', label: '建到本机技能目录（local/skills，不进仓库）' },
+        { name: 'local', type: 'boolean', label: '建到本机目录（local/rules 或 local/skills，不进仓库）' },
         { name: 'apply', type: 'boolean', label: '保存内容或写入状态' },
         { name: 'build', type: 'boolean', label: '写入后重建构建' }
       ],

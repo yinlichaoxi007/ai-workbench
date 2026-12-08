@@ -146,6 +146,7 @@ export function renderContent(result) {
     }
     for (const rule of result.rules) {
       const marks = [
+        rule.scope === 'local' ? '本机，不进仓库' : null,
         rule.isIndex ? '索引' : null,
         rule.indexed ? null : '未登记索引',
         rule.status === 'deprecated' ? '已停用' : null
@@ -202,6 +203,9 @@ export function renderContent(result) {
     return [
       '内容正文',
       `  文件：${result.file}`,
+      ...(result.scope
+        ? [`  来源：${result.scope === 'local' ? '本机，不进仓库' : '仓库'}`]
+        : []),
       `  哈希：${result.fileHash}`,
       ...(result.status ? [`  状态：${result.status === 'deprecated' ? '已停用' : '启用'}`] : []),
       '',
@@ -219,6 +223,9 @@ export function renderContent(result) {
     const lines = [
       `内容保存：${labels[result.status] ?? result.status}`,
       `  文件：${result.file}`,
+      ...(result.scope
+        ? [`  来源：${result.scope === 'local' ? '本机，不进仓库' : '仓库'}`]
+        : []),
       `  哈希：${result.fileHash}${result.nextHash ? ` → ${result.nextHash}` : ''}`
     ];
     for (const error of result.lint?.errors ?? []) {
@@ -250,12 +257,17 @@ export function renderContent(result) {
   }
 
   if (result.subcommand === 'new-rule') {
-    const prefix = result.dryRun ? '将' : '已';
-    lines.push(
-      `  索引：${result.readingOrderUpdated ? `${prefix}登记阅读顺序` : '未找到阅读顺序'}；${
-        result.dutyTableUpdated ? `${prefix}补文件职责表` : '未找到文件职责表'
-      }`
-    );
+    if (result.scope === 'local') {
+      lines.push('  来源：本机规则（local/rules，不进仓库、不分发）');
+      lines.push('  索引：本机规则不登记 00-index.md，构建时自动列入入口的「本机规则」小节');
+    } else {
+      const prefix = result.dryRun ? '将' : '已';
+      lines.push(
+        `  索引：${result.readingOrderUpdated ? `${prefix}登记阅读顺序` : '未找到阅读顺序'}；${
+          result.dutyTableUpdated ? `${prefix}补文件职责表` : '未找到文件职责表'
+        }`
+      );
+    }
   }
 
   if (result.dryRun) {

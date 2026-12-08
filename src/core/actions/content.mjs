@@ -59,7 +59,9 @@ export async function run(ctx, params = {}) {
       });
     case 'new-rule':
       if (!target) {
-        throw new Error('用法：aiwb content new-rule <slug> [--title "标题"] [--dry-run] [--build]');
+        throw new Error(
+          '用法：aiwb content new-rule <slug> [--local] [--title "标题"] [--dry-run] [--build]'
+        );
       }
       return createRuleAction(ctx, params, target);
     case 'new-skill':
@@ -89,11 +91,12 @@ function createRuleAction(ctx, params, slug) {
   const result = createRule(ctx.repoRoot, {
     slug,
     title: params.title,
+    scope: params.local === true ? 'local' : 'repo',
     dryRun: params.dryRun === true
   });
   return buildAfterCreate(ctx, params, result, () => {
     fs.rmSync(result.path, { force: true });
-    if (indexBefore) atomicWriteFile(indexPath, indexBefore);
+    if (result.scope === 'repo' && indexBefore) atomicWriteFile(indexPath, indexBefore);
   });
 }
 

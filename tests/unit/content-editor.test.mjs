@@ -419,3 +419,66 @@ test('索引与内置技能不能停用', (t) => {
     false
   );
 });
+
+test('本机规则可列出、读取、保存与停用，不触碰规则索引', (t) => {
+  const { repo, ctx } = makeRepo(t);
+  const localDir = path.join(repo, 'local', 'rules');
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(path.join(localDir, 'local-notes.md'), '# 本机备注\n\n- 初始内容。\n', 'utf8');
+
+  const listed = listContent(repo).rules.find((rule) => rule.name === 'local-notes');
+  assert.equal(listed.scope, 'local');
+  assert.equal(listed.tracked, false);
+  assert.equal(listed.file, 'local/rules/local-notes.md');
+  assert.equal(listed.indexed, true);
+
+  const current = readContent(repo, { kind: 'rule', name: 'local-notes' });
+  assert.equal(current.scope, 'local');
+  assert.equal(current.fileHash, sha256(fs.readFileSync(path.join(repo, current.file))));
+
+  const next = `${current.content.trimEnd()}\n- 本机路径：D:\\project\\demo。\n`;
+  const preview = saveContent(ctx, { kind: 'rule', name: 'local-notes', content: next });
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.ok, true);
+
+  const applied = saveContent(ctx, {
+    kind: 'rule',
+    name: 'local-notes',
+    content: next,
+    apply: true,
+    expectedFileHash: current.fileHash
+  });
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.scope, 'local');
+  assert.match(
+    fs.readFileSync(path.join(repo, 'dist', 'ENTRY.md'), 'utf8'),
+    /`local\/rules\/local-notes\.md`：本机备注/
+  );
+
+  const indexBefore = fs.readFileSync(path.join(repo, 'content', 'rules', '00-index.md'), 'utf8');
+  const statusPreview = setContentStatus(ctx, {
+    kind: 'rule',
+    name: 'local-notes',
+    status: 'deprecated'
+  });
+  assert.equal(statusPreview.canApply, true);
+  assert.equal(statusPreview.indexFile, null);
+  assert.equal(statusPreview.indexChanged, false);
+
+  const statusApplied = setContentStatus(ctx, {
+    kind: 'rule',
+    name: 'local-notes',
+    status: 'deprecated',
+    apply: true,
+    expectedFileHash: statusPreview.fileHash
+  });
+  assert.equal(statusApplied.status, 'applied');
+  assert.equal(
+    fs.readFileSync(path.join(repo, 'dist', 'ENTRY.md'), 'utf8').includes('本机备注'),
+    false
+  );
+  assert.equal(
+    fs.readFileSync(path.join(repo, 'content', 'rules', '00-index.md'), 'utf8'),
+    indexBefore
+  );
+});
