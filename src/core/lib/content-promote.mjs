@@ -14,8 +14,8 @@ const LOCAL_RULE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** 静态脱敏规则；block 命中会阻止迁移，warn 只提示。 */
-const STATIC_AUDIT_RULES = [
+/** 静态脱敏规则；block 命中会阻止迁移，warn 只提示。测试会钉死类型清单，新增规则必须同步用例。 */
+export const STATIC_AUDIT_RULES = [
   {
     type: '盘符绝对路径',
     severity: 'block',
@@ -66,11 +66,53 @@ const STATIC_AUDIT_RULES = [
 ];
 
 /**
+ * 自动审计覆盖不到的盲区；每次迁移都必须逐项人工确认。
+ * 测试会钉死清单，新增盲区类型必须同步用例。
+ */
+export const MANUAL_REVIEW_ITEMS = [
+  {
+    id: 'customer-project',
+    title: '客户与项目',
+    detail: '客户名称、项目代号、合同/投标/报价、未公开的进度或数据。'
+  },
+  {
+    id: 'internal-system',
+    title: '内部系统与网络',
+    detail: '内部系统名、内网域名、非本机主机名、拓扑、端口用途。'
+  },
+  {
+    id: 'personal-info',
+    title: '他人个人信息',
+    detail: '同事姓名、工号、手机号、邮箱、聊天记录、照片。'
+  },
+  {
+    id: 'media',
+    title: '图片与截图',
+    detail: '图片、截图、录屏中的文字、界面、水印和人员信息。'
+  },
+  {
+    id: 'binary',
+    title: '二进制附件',
+    detail: 'docx/pdf/xlsx/zip/图片等已跳过扫描，需逐个打开确认。'
+  },
+  {
+    id: 'credentials',
+    title: '未识别凭据',
+    detail: '未匹配规则的口令、Cookie、会话、二维码、配置片段。'
+  },
+  {
+    id: 'business-data',
+    title: '业务数据与代码',
+    detail: '真实业务数据、数据库连接、内部接口、硬编码 AppID/租户 ID。'
+  }
+];
+
+/**
  * 把本机规则或技能迁移到仓库来源。
- * 默认只预演：给出目标位置、编号/索引变更、脱敏扫描结果和将删除的本地副本；
- * `apply` 仅在脱敏零阻断、目标不存在且内容启用时写入，失败会回滚。
+ * 默认只预演：给出目标位置、编号/索引变更、脱敏扫描结果、人工确认清单和将删除的本地副本；
+ * `apply` 仅在脱敏零阻断、目标不存在、内容启用且显式确认盲区后写入，失败会回滚。
  * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
- * @param {{kind?: string, name?: string, apply?: boolean}} params 参数
+ * @param {{kind?: string, name?: string, apply?: boolean, confirmManual?: boolean}} params 参数
  * @returns {object} 迁移计划或执行结果
  */
 export function promoteContent(ctx, params = {}) {
@@ -81,9 +123,19 @@ export function promoteContent(ctx, params = {}) {
   }
 
   const plan = buildPlan(ctx.repoRoot, { kind, name, hostname: ctx.hostname });
+  plan.manualReview.confirmed = params.confirmManual === true;
   if (params.apply !== true) return plan;
   if (!plan.canApply) {
     return { ...plan, dryRun: false, applied: false, status: 'blocked', reason: plan.reason };
+  }
+  if (params.confirmManual !== true) {
+    return {
+      ...plan,
+      dryRun: false,
+      applied: false,
+      status: 'manual-review',
+      reason: `自动检查通过，但还需人工逐项确认 ${MANUAL_REVIEW_ITEMS.length} 类盲区；确认后加 --confirm-manual 再执行`
+    };
   }
 
   const result =
@@ -180,8 +232,17 @@ function buildPlan(repoRoot, { kind, name, hostname }) {
     files,
     contentStatus: status,
     audit,
+    manualReview: {
+      required: true,
+      confirmed: false,
+      items: MANUAL_REVIEW_ITEMS,
+      skippedBinaryFiles: audit.skipped
+    },
     canApply: reasons.length === 0,
-    reason: reasons.length === 0 ? '可以迁移到仓库' : reasons.join('；')
+    reason:
+      reasons.length === 0
+        ? `自动检查通过，仍需人工确认 ${MANUAL_REVIEW_ITEMS.length} 类盲区`
+        : reasons.join('；')
   };
 }
 
@@ -313,10 +374,14 @@ function auditLocalContent(repoRoot, { kind, name, source, hostname }) {
     kind === 'rule' ? [source] : collectFiles(source);
   const dynamicRules = buildDynamicRules({ repoRoot, hostname });
   const findings = [];
+  const skipped = [];
 
   for (const file of files) {
     const buffer = fs.readFileSync(file);
-    if (buffer.includes(0)) continue;
+    if (buffer.includes(0)) {
+      skipped.push(toPosixPath(path.relative(repoRoot, file)));
+      continue;
+    }
     const text = buffer.toString('utf8');
     for (const rule of [...STATIC_AUDIT_RULES, ...dynamicRules]) {
       rule.pattern.lastIndex = 0;
@@ -354,7 +419,8 @@ function auditLocalContent(repoRoot, { kind, name, source, hostname }) {
     findings: unique,
     blocking: unique.filter((finding) => finding.severity === 'block').length,
     warnings: unique.filter((finding) => finding.severity === 'warn').length,
-    passed: unique.every((finding) => finding.severity !== 'block')
+    passed: unique.every((finding) => finding.severity !== 'block'),
+    skipped
   };
 }
 

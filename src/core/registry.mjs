@@ -218,11 +218,12 @@ export const actions = [
         '--description',
         '--status',
         '--local',
+        '--confirm-manual',
         '--content-file',
         '--expected-hash'
       ],
       usage:
-        'aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply] [--build]'
+        'aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply --confirm-manual] [--build]'
     },
     gui: {
       page: 'content',

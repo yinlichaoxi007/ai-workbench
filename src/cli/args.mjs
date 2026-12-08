@@ -29,6 +29,7 @@ export function parseArgs(argv) {
     else if (arg === '--force') options.force = true;
     else if (arg === '--build') options.build = true;
     else if (arg === '--local') options.local = true;
+    else if (arg === '--confirm-manual') options.confirmManual = true;
     else if (arg === '--open') options.open = true;
     else if (arg === '--port') {
       const value = args[index + 1];

@@ -12,7 +12,7 @@ import { toPosixPath } from '../lib/paths.mjs';
 /**
  * 执行 content 子命令：lint、list、read、save、status、promote、new-rule、new-skill。
  * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
- * @param {{positionals?: string[], title?: string, description?: string, content?: string, apply?: boolean, build?: boolean, expectedFileHash?: string, dryRun?: boolean}} params 参数
+ * @param {{positionals?: string[], title?: string, description?: string, content?: string, apply?: boolean, confirmManual?: boolean, build?: boolean, expectedFileHash?: string, dryRun?: boolean}} params 参数
  * @returns {Promise<object>} 子命令结果
  */
 export async function run(ctx, params = {}) {
@@ -60,12 +60,15 @@ export async function run(ctx, params = {}) {
       });
     case 'promote': {
       if (!target || !name) {
-        throw new Error('用法：aiwb content promote <rule|skill> <名称> [--apply]');
+        throw new Error(
+          '用法：aiwb content promote <rule|skill> <名称> [--apply --confirm-manual]'
+        );
       }
       const result = promoteContent(ctx, {
         kind: target,
         name,
-        apply: params.apply === true
+        apply: params.apply === true,
+        confirmManual: params.confirmManual === true
       });
       if (!result.applied) return result;
       return {
@@ -82,6 +85,7 @@ export async function run(ctx, params = {}) {
               to: result.target.file,
               blocking: result.audit.blocking,
               warnings: result.audit.warnings,
+              skippedBinaryFiles: result.manualReview.skippedBinaryFiles.length,
               build: Boolean(result.build)
             }
           }

@@ -138,6 +138,13 @@ function exitCode(action, result) {
   if (action.id === 'content' && result.subcommand === 'save' && result.status === 'blocked') {
     return 2;
   }
+  if (
+    action.id === 'content' &&
+    result.subcommand === 'promote' &&
+    result.status === 'manual-review'
+  ) {
+    return 2;
+  }
   if (action.id === 'deploy' && result.apply && !result.apply.ok) return 1;
   if (action.id === 'deploy' && result.summary?.versionBlocked > 0) return 2;
   if (action.id === 'deploy' && result.summary?.manual > 0) return 2;

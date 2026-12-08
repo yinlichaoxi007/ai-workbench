@@ -289,7 +289,8 @@ function formatIssue(issue) {
 
 function renderPromote(result) {
   const labels = {
-    preview: result.canApply ? '预演通过，确认后迁移' : '预演未通过',
+    preview: result.canApply ? '自动检查通过，待人工确认' : '预演未通过',
+    'manual-review': '待人工确认盲区',
     applied: '已迁移到仓库',
     blocked: '未迁移'
   };
@@ -326,6 +327,21 @@ function renderPromote(result) {
   }
   if (result.audit.findings.length > shown.length) {
     lines.push(`  …还有 ${result.audit.findings.length - shown.length} 条，见 --json`);
+  }
+
+  if (!result.applied && result.manualReview) {
+    const items = result.manualReview.items ?? [];
+    const skipped = result.manualReview.skippedBinaryFiles ?? [];
+    lines.push('', '人工确认清单（自动审计无法覆盖，请逐项检查）：');
+    items.forEach((item, index) => {
+      lines.push(`  [ ] ${index + 1}. ${item.title}：${item.detail}`);
+    });
+    if (skipped.length > 0) {
+      lines.push(
+        `  [ ] ${items.length + 1}. 二进制附件（已跳过扫描，逐个打开确认）：${skipped.join('、')}`
+      );
+    }
+    lines.push(`  全部确认无涉密后，执行 --apply --confirm-manual`);
   }
 
   if (result.applied) {
