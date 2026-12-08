@@ -206,7 +206,7 @@ export const actions = [
     id: 'content',
     title: '内容维护',
     description:
-      '查看、校验并编辑规则与技能，切换启用/停用状态，生成新内容后重建构建；规则与技能都分仓库和本机两类来源',
+      '查看、校验并编辑规则与技能，切换启用/停用状态，生成本机或仓库内容，把本机内容迁移到仓库后重建构建；规则与技能都分仓库和本机两类来源',
     cli: {
       command: 'content',
       options: [
@@ -222,7 +222,7 @@ export const actions = [
         '--expected-hash'
       ],
       usage:
-        'aiwb content <lint|list|read|save|status|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply] [--build]'
+        'aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply] [--build]'
     },
     gui: {
       page: 'content',

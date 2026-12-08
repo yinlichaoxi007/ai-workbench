@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lintContent } from '../lib/content-checks.mjs';
 import { listContent, readContent, saveContent, setContentStatus } from '../lib/content-editor.mjs';
+import { promoteContent } from '../lib/content-promote.mjs';
 import { buildWorkbench } from '../lib/entry-builder.mjs';
 import { atomicWriteFile } from '../lib/fs-safe.mjs';
 import { recordOperations } from '../lib/operation-log.mjs';
@@ -9,7 +10,7 @@ import { createRule, createSkill } from '../lib/scaffold.mjs';
 import { toPosixPath } from '../lib/paths.mjs';
 
 /**
- * 执行 content 子命令：lint、list、read、save、status、new-rule、new-skill。
+ * 执行 content 子命令：lint、list、read、save、status、promote、new-rule、new-skill。
  * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
  * @param {{positionals?: string[], title?: string, description?: string, content?: string, apply?: boolean, build?: boolean, expectedFileHash?: string, dryRun?: boolean}} params 参数
  * @returns {Promise<object>} 子命令结果
@@ -57,6 +58,36 @@ export async function run(ctx, params = {}) {
         apply: params.apply === true,
         expectedFileHash: params.expectedFileHash
       });
+    case 'promote': {
+      if (!target || !name) {
+        throw new Error('用法：aiwb content promote <rule|skill> <名称> [--apply]');
+      }
+      const result = promoteContent(ctx, {
+        kind: target,
+        name,
+        apply: params.apply === true
+      });
+      if (!result.applied) return result;
+      return {
+        ...result,
+        log: recordOperations(ctx, [
+          {
+            action: 'content-promote',
+            target: result.target.file,
+            result: 'promoted',
+            detail: {
+              kind: result.kind,
+              name: result.name,
+              from: result.source.file,
+              to: result.target.file,
+              blocking: result.audit.blocking,
+              warnings: result.audit.warnings,
+              build: Boolean(result.build)
+            }
+          }
+        ])
+      };
+    }
     case 'new-rule':
       if (!target) {
         throw new Error(
@@ -72,7 +103,9 @@ export async function run(ctx, params = {}) {
       }
       return createSkillAction(ctx, params, target);
     default:
-      throw new Error('用法：aiwb content <lint|list|read|save|status|new-rule|new-skill> ...');
+      throw new Error(
+        '用法：aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> ...'
+      );
   }
 }
 

@@ -81,7 +81,7 @@ node scripts/install-global.mjs --apply
 | 仓库技能 | `content/skills/<name>/` | 是，随仓库分发 | 其他用户也用得上的通用技能 |
 | 本机技能 | `local/skills/<name>/` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只对本机有意义（院内系统、本机环境） |
 
-进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再迁移。
+进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再用 `content promote` 迁移。
 
 1. 新增运行 `content new-skill <name> --description "触发场景"`；本机技能加 `--local`。GUI 新建技能默认勾选“建到本机目录”，取消勾选才写 `content/skills/`。名称只能用小写字母、数字和短横线。
 2. 每个技能一个目录加 `SKILL.md`，可带 `scripts/`、`references/` 等资源；两类来源目录结构完全一致。
@@ -92,12 +92,37 @@ node scripts/install-global.mjs --apply
 7. 内置技能 `aiwb` 不能删除，也不能取消 `builtin: true`；需要调整时修改文件，再重新 lint、build、deploy。
 8. 同名技能只保留一份：以仓库技能为准，本机同名项被忽略并给出提醒。
 
+## 本机内容迁移到仓库
+
+本机规则或技能确认“其他机器也用得上”后，用 `content promote` 迁移，不要手工复制后两处各留一份。
+
+1. 预演：`aiwb content promote <rule|skill> <名称>` 只读。输出目标位置、规则将占用的编号与 `00-index.md` 登记动作、技能整目录文件数、脱敏命中（类型 + 行号 + 列号）、将删除的本地副本。
+2. 看脱敏结果。阻断项必须先改 `local/rules` 或 `local/skills` 里的正文，改完重新预演；只提醒项（IP、疑似 UUID）确认无风险后可继续。
+3. 执行：`aiwb content promote <rule|skill> <名称> --apply`。只在脱敏零阻断、目标不存在、内容处于启用状态时写入；写入后自动校验并重建构建，任何一步失败会回滚仓库文件、索引和本地副本。
+4. 迁移成功会删除本地副本：规则删除 `local/rules/<名称>.md`，技能删除 `local/skills/<名称>/`。技能还有部署链接指向旧位置，随后运行 `deploy --dry-run` → `deploy --apply`，失效链接会被识别并重建。
+5. 再运行 `content lint`、`build --check`、`doctor` 确认状态。
+
+命令目前只提供 CLI；GUI 内容页不开放迁移入口，避免在页面上绕过脱敏审计。
+
+### 脱敏检查范围
+
+`promote` 会扫描规则文件或技能目录内的文本文件（含二进制文件时跳过），以下为阻断项，命中即不能 `--apply`：
+
+- 盘符绝对路径、UNC 网络路径
+- 邮箱地址、中国大陆手机号
+- 主机名（取当前机器档案的 `host`）、当前系统用户名
+- `api_key`、`token`、`password` 等赋值，常见令牌格式和私钥块
+
+IP 地址、疑似 UUID/账号 ID 只提醒，不阻断。邮件、手机号、令牌只显示脱敏后的片段。工具**不会自动改写正文**：路径改成机器档案引用、内部系统名和账号泛化、凭据删除，都需要人工判断，避免自动替换把语义改坏。
+
+`builtin: true` 不会在迁移时自动加上；普通规则和技能进入 `content/` 只是随仓库分发，内置保护只属于工作台自身技能。
+
 ## 编辑现有内容
 
 1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、来源（仓库/本机）、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。规则名称带两位编号时命中 `content/rules`，不带编号时命中 `local/rules`。
 2. 修改后用 `content save <rule|skill> <名称> --content-file <路径>` 预演：只按提交正文运行内容校验，不写文件。
 3. 预演通过后，带 `--expected-hash <读取时的哈希>` 与 `--apply` 写入。服务端会复核文件未被其他程序改动，写后再次校验并重建 `dist/`；任一步失败恢复原文件与构建。
-4. 只支持现有规则文件（`content/rules` 与 `local/rules`）和两类来源技能的 `SKILL.md`；不支持删除、改名、迁移或编辑机器档案。内置技能不能去掉 `builtin: true`。
+4. 只支持现有规则文件（`content/rules` 与 `local/rules`）和两类来源技能的 `SKILL.md`；不支持删除、改名或编辑机器档案。来源迁移用 `content promote`，编辑接口不直接搬文件。内置技能不能去掉 `builtin: true`。
 5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。
 
 ## 启用与停用内容

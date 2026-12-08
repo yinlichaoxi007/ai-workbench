@@ -1152,6 +1152,12 @@ test('GUI 内容接口拒绝非法子命令、任意文件与缺参', machineSki
   assert.equal(unknown.status, 400);
   assert.match(unknown.data.error, /content/);
 
+  const promote = await call(server, 'content', {
+    positionals: ['promote', 'rule', '01-communication']
+  }, true);
+  assert.equal(promote.status, 400);
+  assert.match(promote.data.error, /content/);
+
   const contentFile = await call(server, 'content', {
     positionals: ['save', 'rule', '01-communication'],
     contentFile: 'C:/Windows/win.ini',

@@ -1979,7 +1979,8 @@ const HISTORY_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
-  'content-create': '新建内容'
+  'content-create': '新建内容',
+  'content-promote': '迁移到仓库'
 };
 
 const HISTORY_RESULT_LABELS = {

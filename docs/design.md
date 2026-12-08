@@ -841,6 +841,8 @@ enabled: true
 
 本机规则允许写盘符绝对路径（本来就服务于本机环境），仓库规则仍禁止。没有本机规则时入口不生成该小节，避免给其他用户增加空段落。
 
+本机内容确认通用后用 `aiwb content promote <rule|skill> <名称>` 迁移：默认只预演目标位置、编号/索引变更和脱敏命中；`--apply` 仅在脱敏零阻断、目标不存在且内容启用时整目录复制或写入并删除本地副本，失败回滚。脱敏审计覆盖盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌格式与私钥块，只报告不自动改写；命令只提供 CLI，GUI 不开放迁移入口。
+
 | 文件 | 内容 | 主要来源 |
 |---|---|---|
 | `00-index.md` | 规则总索引、阅读顺序、机器档案入口 | 汇总 |
@@ -983,7 +985,7 @@ guiPort: 0
 |---|---|---|
 | `aiwb detect` | 探测工具与路径 | `--json` |
 | `aiwb build` | 合成 `dist/ENTRY.md` | `--check` |
-| `aiwb content` | 校验、列出、读取、编辑内容与生成规则/技能骨架 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
+| `aiwb content` | 校验、列出、读取、编辑内容、生成规则/技能骨架与迁移本机内容 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `promote <rule\|skill> <名称>` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
 | `aiwb deploy` | 部署入口 | `--dry-run` / `--apply` / `--tool <id>` |
 | `aiwb status` | 部署状态矩阵 | `--json` |
 | `aiwb doctor` | 健康检查/漂移检测 | `--fix` / `--parity` / `--json` |
@@ -1113,7 +1115,7 @@ guiPort: 0
 
 - 只监听 `127.0.0.1`，默认随机端口，启动时生成一次性 token；页面地址和 API 请求都必须携带 token。
 - 服务端只放行动作白名单和固定参数；`build` 仅允许 `--check`，`backup` 仅允许 `list` / `create` / `prune` / `restore`，`deploy` / `merge` / `content save` / `attach` / `detach` / `settings` 不允许同时出现 apply 与 dryRun。`merge` 与 `content` 都拒绝 `contentFile`，内容只能由页面提交。
-- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
+- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。迁移 `content promote` 只提供 CLI，GUI 不开放，避免在页面上绕过脱敏审计。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
 - `settings` 只接受 `show` / `set` / `unset`；`changes` 必须是键值对象，只允许字符串、数字、布尔值和 `null`，最多 200 项，键名按设置模型校验（含 `customTools.<id>.<字段>`）；`expectedFileHash` 必须是完整 SHA-256。查看设置不接收 `changes` 或 `apply`。
 - `attach` / `detach` 只接受机器档案允许范围内的项目绝对路径（项目父级直接子仓库或项目清单），GUI 的 `scan` 不接收自定义根目录。
 - `diagnose` 只写 `state/diagnostics/`；GUI 仅允许 `zip: true`，不接受 `apply` / `dryRun`，且必须由页面确认。诊断包不读取机器档案正文、环境变量值、规则/技能/入口正文或令牌，但会包含本机绝对路径与主机名，README 中写明发送前需自行复核。
@@ -1398,6 +1400,8 @@ P1 的写入链路已实现并在临时沙箱通过测试；Trae CN 已完成真
 | 2026-11-03 | 超预算处理 | 超过目标线转钩子；超过注入上限时置顶钩子仍写入并警告，非置顶阻止；不允许手工合并记忆区块 | 钩子置顶才有机会进入注入窗口；长正文留在会被截断的文件里无法维护，应回到 `content/rules/` |
 | 2026-11-03 | WorkBuddy 账号路径 | 从账号快照动态解析 `user-<uid>-<企业或个人>/MEMORY.md`，不硬编码账号标识；快照无效或超过 30 天按应用规则回落设备根，并在预演与状态中提示 | 注入通道按账号隔离；硬编码会随登录账号变化而失效，静默回落则会让用户误以为规则已生效 |
 | 2026-11-03 | 未登录不写设备根 | 快照无效时部署一律按需人工阻止，无论配置根下有无账号目录；设备根只作解析展示 | 登录是使用前提，设备根记忆只在未绑定期间可能被读取，写入会随登录失效；宁可阻止让用户先登录，固定入口走 `entryPath` 覆盖 |
+| 2026-12-08 | 规则来源 | `content/rules` 随仓库分发并登记索引；`local/rules` 只在本机、不编号不登记索引，构建时列入入口本机小节 | 本机差异不污染仓库；命名区分避免与仓库规则重名，冲突时本机优先 |
+| 2026-12-08 | 本机内容迁移 | `content promote` 默认预演，脱敏零阻断才允许 `--apply`；整目录复制/写规则并删除本地副本，失败回滚；只报告不自动改写，GUI 不开放 | 迁移会改变分发范围，自动改写正文可能破坏语义；页面绕过审计风险高，先只给 CLI |
 
 ---
 

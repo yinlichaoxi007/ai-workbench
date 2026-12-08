@@ -241,6 +241,8 @@ export function renderContent(result) {
     return lines.join('\n');
   }
 
+  if (result.subcommand === 'promote') return renderPromote(result);
+
   const lines = [
     result.dryRun ? '内容创建预演（不会写入文件）' : '内容已创建',
     `  文件：${result.file}`
@@ -283,6 +285,62 @@ export function renderContent(result) {
 
 function formatIssue(issue) {
   return `${issue.file}：${issue.message}`;
+}
+
+function renderPromote(result) {
+  const labels = {
+    preview: result.canApply ? '预演通过，确认后迁移' : '预演未通过',
+    applied: '已迁移到仓库',
+    blocked: '未迁移'
+  };
+  const lines = [
+    `内容迁移：${labels[result.status] ?? result.status}`,
+    `  类型：${result.kind === 'rule' ? '规则' : '技能'}（${result.name}）`,
+    `  来源：${result.source.file}`,
+    `  目标：${result.target.file}`
+  ];
+
+  if (result.kind === 'rule') {
+    lines.push(
+      `  编号：${result.numbering}；${
+        result.applied ? '已登记' : '将登记'
+      } 00-index.md 的阅读顺序与文件职责表`
+    );
+  } else {
+    lines.push(`  文件：${result.files.length} 个（整目录复制）`);
+  }
+
+  lines.push(
+    `  脱敏：${
+      result.audit.blocking === 0
+        ? `通过${result.audit.warnings > 0 ? `（${result.audit.warnings} 处提醒）` : ''}`
+        : `命中 ${result.audit.blocking} 处阻断、${result.audit.warnings} 处提醒`
+    }`
+  );
+
+  const shown = result.audit.findings.slice(0, 20);
+  for (const finding of shown) {
+    lines.push(
+      `  [${finding.severity === 'block' ? '阻断' : '提醒'}] ${finding.file}:${finding.line}:${finding.column} ${finding.type}：${finding.sample}`
+    );
+  }
+  if (result.audit.findings.length > shown.length) {
+    lines.push(`  …还有 ${result.audit.findings.length - shown.length} 条，见 --json`);
+  }
+
+  if (result.applied) {
+    lines.push('  本地副本：已删除');
+    if (result.build) {
+      lines.push(`  构建：${result.build.contentHash}（已重建 ${result.build.entry}）`);
+    }
+  } else if (result.status === 'blocked' || result.canApply === false) {
+    lines.push('  本地副本：保留（未迁移）');
+  } else {
+    lines.push('  本地副本：确认后删除');
+  }
+
+  lines.push('', `结果：${result.reason}`);
+  return lines.join('\n');
 }
 
 export function renderDeploy(result) {
@@ -924,7 +982,8 @@ const LOG_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
-  'content-create': '新建内容'
+  'content-create': '新建内容',
+  'content-promote': '迁移到仓库'
 };
 
 const LOG_RESULT_LABELS = {

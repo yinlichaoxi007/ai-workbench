@@ -1479,6 +1479,128 @@ test('content new-rule --local 写入本机规则目录并进入入口', machine
   assert.equal(JSON.parse(lint.stdout).ok, true);
 });
 
+test('content promote 本机规则与技能迁移到仓库并删除本地副本', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+
+  const createdRule = runSandboxCli(sandbox, [
+    'content',
+    'new-rule',
+    'promote-rule',
+    '--local',
+    '--title',
+    '迁移规则',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(createdRule.status, 0, createdRule.stderr);
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.target.file, 'content/rules/05-promote-rule.md');
+  assert.equal(plan.canApply, true);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, plan.target.file)), false);
+
+  const applied = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'applied');
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'content', 'rules', '05-promote-rule.md')), true);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'promote-rule.md')), false);
+  assert.match(
+    fs.readFileSync(path.join(sandbox.repo, 'content', 'rules', '00-index.md'), 'utf8'),
+    /05-promote-rule\.md/
+  );
+  assert.equal(result.log.recorded, 1);
+
+  const skill = runSandboxCli(sandbox, [
+    'content',
+    'new-skill',
+    'promote-skill',
+    '--local',
+    '--description',
+    '当需要验证本机技能迁移流程时使用',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(skill.status, 0, skill.stderr);
+
+  const skillApplied = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'skill',
+    'promote-skill',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(skillApplied.status, 0, skillApplied.stderr);
+  assert.equal(
+    fs.existsSync(path.join(sandbox.repo, 'content', 'skills', 'promote-skill', 'SKILL.md')),
+    true
+  );
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'skills', 'promote-skill')), false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+});
+
+test('content promote 脱敏命中时预演阻止且不写入', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const localDir = path.join(sandbox.repo, 'local', 'rules');
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(localDir, 'sensitive-rule.md'),
+    '# 敏感规则\n\n- 路径：D:\\project\\demo\n- password=abc12345\n',
+    'utf8'
+  );
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'sensitive-rule',
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.canApply, false);
+  assert.equal(plan.audit.blocking, 2);
+  assert.deepEqual(
+    plan.audit.findings.map((item) => item.type).sort(),
+    ['令牌或密钥', '盘符绝对路径']
+  );
+
+  const blocked = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'sensitive-rule',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(blocked.status, 0, blocked.stderr);
+  assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
+  assert.equal(fs.existsSync(path.join(localDir, 'sensitive-rule.md')), true);
+  assert.equal(
+    fs.existsSync(path.join(sandbox.repo, 'content', 'rules', '05-sensitive-rule.md')),
+    false
+  );
+});
+
 test('content status 停用技能后入口不再列出，可重新启用', machineSkip, (t) => {
   const sandbox = makeSandbox(t);
   assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
