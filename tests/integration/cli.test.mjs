@@ -1505,6 +1505,30 @@ test('content promote 本机规则与技能迁移到仓库并删除本地副本'
   const plan = JSON.parse(preview.stdout);
   assert.equal(plan.target.file, 'content/rules/05-promote-rule.md');
   assert.equal(plan.canApply, true);
+  assert.equal(plan.manualReview.items.length, 7);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, plan.target.file)), false);
+
+  const previewText = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule'
+  ]);
+  assert.equal(previewText.status, 0, previewText.stderr);
+  assert.match(previewText.stdout, /人工确认清单/);
+  assert.match(previewText.stdout, /客户与项目/);
+  assert.match(previewText.stdout, /--confirm-manual/);
+
+  const unconfirmed = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(unconfirmed.status, 2, unconfirmed.stderr);
+  assert.equal(JSON.parse(unconfirmed.stdout).status, 'manual-review');
   assert.equal(fs.existsSync(path.join(sandbox.repo, plan.target.file)), false);
 
   const applied = runSandboxCli(sandbox, [
@@ -1513,6 +1537,7 @@ test('content promote 本机规则与技能迁移到仓库并删除本地副本'
     'rule',
     'promote-rule',
     '--apply',
+    '--confirm-manual',
     '--json'
   ]);
   assert.equal(applied.status, 0, applied.stderr);
@@ -1544,6 +1569,7 @@ test('content promote 本机规则与技能迁移到仓库并删除本地副本'
     'skill',
     'promote-skill',
     '--apply',
+    '--confirm-manual',
     '--json'
   ]);
   assert.equal(skillApplied.status, 0, skillApplied.stderr);
