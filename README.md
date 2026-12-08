@@ -166,7 +166,7 @@ launchers\aiwb-gui.cmd
 
 - 修改通用规则：`content new-rule <slug>` 或直接改 `content/rules/` → `content lint` → `build` → `deploy --dry-run` → `deploy --apply` → `doctor`。
 - 修改本机规则：`content new-rule <slug> --local` 或直接改 `local/rules/` → `content lint` → `build` → `deploy --dry-run` → `deploy --apply`；本机规则不进仓库、不登记索引，入口的「本机规则」小节会自动更新，与仓库规则冲突时以本机规则为准。
-- 本机内容转仓库：`content promote <rule|skill> <名称>` 先预演，检查目标编号/索引、脱敏命中和将删除的本地副本；`--apply` 只在零阻断时执行，失败回滚。脱敏只报告、不自动改写，命中后先改本机内容。
+- 本机内容转仓库：`content promote <rule|skill> <名称>` 先预演，检查目标编号/索引、脱敏命中、七类人工确认盲区和将删除的本地副本；逐项确认后加 `--apply --confirm-manual`，只在零阻断时执行，失败回滚。脱敏只报告、不自动改写，命中后先改本机内容。
 - 编辑内容：GUI 内容页选择文件后修改，先“校验并预演保存”，勾选确认后写入并自动重建构建；CLI 走 `content read` → `content save` 预演 → 带 `--expected-hash` 的 `--apply`。只支持现有规则与技能的 `SKILL.md`，不支持删除或改名。
 - 回滚入口：`backup list` 找到时间戳 → `backup restore <工具 id> <时间戳>` 预演 → 确认后加 `--apply`。
 - 手改入口冲突：`merge <工具 id>` 预演 → 在结果中只编辑工作台块正文 → 用 `--apply --content-file` 或 GUI 合并页写入；块外内容改不了，需要保留的规则不要删。

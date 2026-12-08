@@ -841,7 +841,7 @@ enabled: true
 
 本机规则允许写盘符绝对路径（本来就服务于本机环境），仓库规则仍禁止。没有本机规则时入口不生成该小节，避免给其他用户增加空段落。
 
-本机内容确认通用后用 `aiwb content promote <rule|skill> <名称>` 迁移：默认只预演目标位置、编号/索引变更和脱敏命中；`--apply` 仅在脱敏零阻断、目标不存在且内容启用时整目录复制或写入并删除本地副本，失败回滚。脱敏审计覆盖盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌格式与私钥块，只报告不自动改写；命令只提供 CLI，GUI 不开放迁移入口。
+本机内容确认通用后用 `aiwb content promote <rule|skill> <名称>` 迁移：默认只预演目标位置、编号/索引变更、脱敏命中与七类人工确认盲区；`--apply --confirm-manual` 仅在逐项确认盲区、脱敏零阻断、目标不存在且内容启用时整目录复制或写入并删除本地副本，失败回滚。缺少确认参数时返回 `manual-review` 且不写文件。脱敏审计覆盖盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌格式与私钥块，只报告不自动改写；命令只提供 CLI，GUI 不开放迁移入口。
 
 | 文件 | 内容 | 主要来源 |
 |---|---|---|
@@ -985,7 +985,7 @@ guiPort: 0
 |---|---|---|
 | `aiwb detect` | 探测工具与路径 | `--json` |
 | `aiwb build` | 合成 `dist/ENTRY.md` | `--check` |
-| `aiwb content` | 校验、列出、读取、编辑内容、生成规则/技能骨架与迁移本机内容 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `promote <rule\|skill> <名称>` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
+| `aiwb content` | 校验、列出、读取、编辑内容、生成规则/技能骨架与迁移本机内容 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `promote <rule\|skill> <名称>` / `--confirm-manual` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
 | `aiwb deploy` | 部署入口 | `--dry-run` / `--apply` / `--tool <id>` |
 | `aiwb status` | 部署状态矩阵 | `--json` |
 | `aiwb doctor` | 健康检查/漂移检测 | `--fix` / `--parity` / `--json` |
@@ -1401,7 +1401,7 @@ P1 的写入链路已实现并在临时沙箱通过测试；Trae CN 已完成真
 | 2026-11-03 | WorkBuddy 账号路径 | 从账号快照动态解析 `user-<uid>-<企业或个人>/MEMORY.md`，不硬编码账号标识；快照无效或超过 30 天按应用规则回落设备根，并在预演与状态中提示 | 注入通道按账号隔离；硬编码会随登录账号变化而失效，静默回落则会让用户误以为规则已生效 |
 | 2026-11-03 | 未登录不写设备根 | 快照无效时部署一律按需人工阻止，无论配置根下有无账号目录；设备根只作解析展示 | 登录是使用前提，设备根记忆只在未绑定期间可能被读取，写入会随登录失效；宁可阻止让用户先登录，固定入口走 `entryPath` 覆盖 |
 | 2026-12-08 | 规则来源 | `content/rules` 随仓库分发并登记索引；`local/rules` 只在本机、不编号不登记索引，构建时列入入口本机小节 | 本机差异不污染仓库；命名区分避免与仓库规则重名，冲突时本机优先 |
-| 2026-12-08 | 本机内容迁移 | `content promote` 默认预演，脱敏零阻断才允许 `--apply`；整目录复制/写规则并删除本地副本，失败回滚；只报告不自动改写，GUI 不开放 | 迁移会改变分发范围，自动改写正文可能破坏语义；页面绕过审计风险高，先只给 CLI |
+| 2026-12-08 | 本机内容迁移 | `content promote` 默认预演，逐项确认七类人工盲区并加 `--confirm-manual`、脱敏零阻断才允许 `--apply`；整目录复制/写规则并删除本地副本，失败回滚；只报告不自动改写，GUI 不开放 | 迁移会改变分发范围，自动改写正文可能破坏语义；页面绕过审计风险高，先只给 CLI |
 
 ---
 
