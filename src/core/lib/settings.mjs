@@ -20,7 +20,7 @@ export const CUSTOM_TOOL_FIELDS = [
   'enabled',
   'version'
 ];
-export const CUSTOM_TOOL_STRATEGIES = ['block-append', 'separate-file'];
+export const CUSTOM_TOOL_STRATEGIES = ['block-append', 'separate-file', 'skills-only'];
 export const CUSTOM_TOOL_FORMATS = ['markdown', 'mdc'];
 
 const TOOL_FIELDS = ['enabled', 'version', 'configRoot', 'entryPath', 'skillsDir'];
@@ -727,7 +727,11 @@ function normalizeCustomTools(value, target, issues) {
     }
 
     target[toolId] = tool;
-    const missing = CUSTOM_REQUIRED_FIELDS.filter((field) => !tool[field]);
+    const required =
+      tool.strategy === 'skills-only'
+        ? ['name', 'configRoot', 'skillsDir']
+        : CUSTOM_REQUIRED_FIELDS;
+    const missing = required.filter((field) => !tool[field]);
     if (missing.length > 0) {
       issues.push({
         key: `customTools.${toolId}`,

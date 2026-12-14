@@ -475,7 +475,9 @@ function deployTargetLocate(target) {
     return { page: 'settings', settingsTool: target.id, settingsField: 'version' };
   }
   if (target.action === 'manual') {
-    if (target.strategy === 'memory-block') return { anchor: `#deploy-target-${target.id}` };
+    if (target.strategy === 'memory-block' || target.strategy === 'skills-only') {
+      return { anchor: `#deploy-target-${target.id}` };
+    }
     return { page: 'merge', tool: target.id, merge: true, anchor: '#merge-result' };
   }
   return null;
@@ -490,7 +492,7 @@ function statusTargetLocate(target) {
     return { page: 'settings', settingsTool: target.id, settingsField: 'version' };
   }
   if (['drift', 'drift-split'].includes(target.state)) {
-    if (target.strategy === 'memory-block' || !target.strategy) {
+    if (target.strategy === 'memory-block' || target.strategy === 'skills-only' || !target.strategy) {
       return { page: 'deploy', tool: target.id, preview: true, anchor: `#deploy-target-${target.id}` };
     }
     return { page: 'merge', tool: target.id, merge: true, anchor: '#merge-result' };
@@ -907,6 +909,7 @@ function renderBackupResult(result) {
 
 function mergeStrategyLabel(strategy) {
   if (strategy === 'memory-block') return '记忆注入（memory-block）';
+  if (strategy === 'skills-only') return '仅技能（skills-only）';
   return strategy === 'separate-file' ? '独立文件（separate-file）' : '追加块（block-append）';
 }
 

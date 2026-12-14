@@ -170,6 +170,9 @@ function selectTools(tools, toolId) {
 }
 
 function planEntry(tool, stored, force) {
+  if (tool.entry.strategy === 'skills-only') {
+    return planSkillsOnlyEntry(tool, stored, force);
+  }
   const entryPath =
     stored?.entryPath && fs.existsSync(stored.entryPath) ? stored.entryPath : tool.entryPath;
   const markers = tool.entry.markers ?? null;
@@ -277,6 +280,60 @@ function planEntry(tool, stored, force) {
         ? '将移除入口中的工作台块，保留文件其余内容'
         : '入口在部署后另有修改，仅移除工作台块并保留其余内容'
   });
+}
+
+function planSkillsOnlyEntry(tool, stored, force) {
+  const entryPath =
+    stored?.entryPath && fs.existsSync(stored.entryPath) ? stored.entryPath : tool.entryPath;
+  const base = {
+    id: tool.id,
+    name: tool.name,
+    strategy: tool.entry.strategy,
+    entryPath,
+    markers: null,
+    splitFile: null,
+    splitBackup: null,
+    storedEntryPath: stored?.entryPath ?? null,
+    currentHash: null,
+    storedHash: stored?.fileHash ?? null,
+    blockHash: null,
+    storedBlockHash: stored?.blockHash ?? null,
+    canForce: false,
+    applyStatus: null,
+    backup: null,
+    profileMode: 'skills-only'
+  };
+
+  if (!fs.existsSync(entryPath)) {
+    return { ...base, status: 'absent', reason: '引导文件不存在' };
+  }
+
+  const currentHash = sha256(fs.readFileSync(entryPath));
+  if (!stored) {
+    if (!force) {
+      return {
+        ...base,
+        currentHash,
+        status: 'blocked',
+        canForce: true,
+        reason: '发现引导文件但没有部署记录，确认删除时加 --force'
+      };
+    }
+    return { ...base, currentHash, status: 'delete-file', reason: '没有部署记录，将按 --force 删除引导文件' };
+  }
+  if (stored.fileHash !== currentHash) {
+    if (!force) {
+      return {
+        ...base,
+        currentHash,
+        status: 'blocked',
+        canForce: true,
+        reason: '引导文件与部署记录不一致，确认删除时加 --force'
+      };
+    }
+    return { ...base, currentHash, status: 'delete-file', reason: '引导文件与部署记录不一致，将按 --force 删除' };
+  }
+  return { ...base, currentHash, status: 'delete-file', reason: '将删除本机引导文件并移除部署记录' };
 }
 
 function planSplitFile(tool, stored, force) {
@@ -553,6 +610,13 @@ function applyEntryRemoval(repoRoot, target, now) {
   const currentHash = sha256(fs.readFileSync(target.entryPath));
   if (currentHash !== target.currentHash) {
     throw new Error('入口在预演后发生变化，未卸载');
+  }
+
+  if (target.profileMode === 'skills-only') {
+    fs.unlinkSync(target.entryPath);
+    if (fs.existsSync(target.entryPath)) throw new Error('引导文件删除后仍然存在');
+    target.applyStatus = 'deleted';
+    return;
   }
 
   const backup = createBackup(repoRoot, {

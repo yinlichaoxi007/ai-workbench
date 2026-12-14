@@ -110,6 +110,7 @@ function renderEntryPathNotices(tools) {
 function strategyLabel(strategy) {
   if (strategy === 'separate-file') return '独立文件';
   if (strategy === 'memory-block') return '记忆注入';
+  if (strategy === 'skills-only') return '仅技能';
   return '追加块';
 }
 
@@ -565,15 +566,20 @@ export function renderBackup(result) {
     const statusLabel = {
       created: '已创建',
       missing: '无入口',
+      'no-backup': '无需备份',
       failed: '失败'
     };
     const lines = [
       '备份创建',
-      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，失败 ${result.summary.failed}`
+      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，无需备份 ${result.summary.noBackup ?? 0}，失败 ${result.summary.failed}`
     ];
 
     if (result.summary.created === 0 && result.summary.failed === 0) {
-      lines.push('', '  没有找到可备份的入口文件。');
+      if ((result.summary.noBackup ?? 0) > 0) {
+        lines.push('', '  仅技能目标，无用户级入口，无需备份。');
+      } else {
+        lines.push('', '  没有找到可备份的入口文件。');
+      }
     } else {
       const rows = result.tools.map((tool) => [
         tool.name,
@@ -1367,6 +1373,8 @@ function actionLabel(action) {
       'append-block': '追加块',
       'insert-block': '插入块',
       'update-block': '更新块',
+      'create-profile': '新建引导文件',
+      'update-profile': '更新引导文件',
       unchanged: '无需变更',
       manual: '需人工',
       'skip-not-installed': '未安装',

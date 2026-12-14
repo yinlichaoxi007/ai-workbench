@@ -105,6 +105,7 @@ function createBackups(ctx, params) {
     const summary = {
       created: results.filter((item) => item.status === 'created').length,
       missing: results.filter((item) => item.status === 'missing').length,
+      noBackup: results.filter((item) => item.status === 'no-backup').length,
       failed: results.filter((item) => item.status === 'failed').length,
       total: results.length
     };
@@ -153,6 +154,15 @@ function createToolBackup(repoRoot, tool, now) {
     name: tool.name,
     entryPath: tool.entryPath
   };
+
+  if (tool.entry.strategy === 'skills-only') {
+    return {
+      ...base,
+      status: 'no-backup',
+      backup: null,
+      reason: '仅技能目标，无用户级入口，无需备份'
+    };
+  }
 
   if (!fs.existsSync(tool.entryPath)) {
     return { ...base, status: 'missing', backup: null, reason: '入口文件不存在' };
@@ -390,6 +400,11 @@ function restoreEntry(ctx, params, { toolId, stamp }) {
   if (!tool) {
     throw new Error(
       `未知目标：${toolId}。可选：${tools.map((candidate) => candidate.id).join(', ')}`
+    );
+  }
+  if (tool.entry.strategy === 'skills-only') {
+    throw new Error(
+      '仅技能目标不支持备份恢复；技能 junction 与本机引导文件由部署管理，规则通过项目 AGENTS.md 挂载。'
     );
   }
   if (!stamp || !/^[0-9A-Za-z][0-9A-Za-z-]*$/.test(stamp)) {

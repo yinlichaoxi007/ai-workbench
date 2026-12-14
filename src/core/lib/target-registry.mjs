@@ -10,8 +10,8 @@ import {
 } from './tool-version.mjs';
 
 const VALID_STATUS = new Set(['verified', 'documented', 'unverified', 'unsupported']);
-const VALID_STRATEGY = new Set(['block-append', 'separate-file', 'memory-block']);
-const VALID_CUSTOM_STRATEGY = new Set(['block-append', 'separate-file']);
+const VALID_STRATEGY = new Set(['block-append', 'separate-file', 'memory-block', 'skills-only']);
+const VALID_CUSTOM_STRATEGY = new Set(['block-append', 'separate-file', 'skills-only']);
 const VALID_FORMAT = new Set(['markdown', 'mdc']);
 const VALID_MEMORY_PLACEMENT = new Set(['top', 'bottom']);
 const ACCOUNT_SNAPSHOT_MAX_SIZE = 4096;
@@ -340,16 +340,25 @@ function isInsideDirectory(root, candidate) {
 }
 
 function resolveCustomTool(toolId, tool, env) {
-  const missing = ['name', 'configRoot', 'entryPath'].filter(
+  const strategy = tool.strategy ?? 'block-append';
+  const skillsOnly = strategy === 'skills-only';
+  const missing = ['name', 'configRoot'].filter(
     (field) => typeof tool[field] !== 'string' || tool[field].trim() === ''
   );
+  if (skillsOnly) {
+    if (!tool.skillsDir || String(tool.skillsDir).trim() === '') missing.push('skillsDir');
+  } else if (typeof tool.entryPath !== 'string' || tool.entryPath.trim() === '') {
+    missing.push('entryPath');
+  }
   if (missing.length > 0) {
     throw new Error(`缺少必填项：${missing.join('、')}`);
   }
 
   const configRoot = expandPath(tool.configRoot, env);
-  const entryPath = expandPath(tool.entryPath, env);
   const skillsDir = tool.skillsDir ? expandPath(tool.skillsDir, env) : null;
+  const entryPath = skillsOnly
+    ? path.join(configRoot, '.aiwb', 'profile.md')
+    : expandPath(tool.entryPath, env);
   for (const [field, value] of [
     ['configRoot', configRoot],
     ['entryPath', entryPath],
@@ -360,11 +369,10 @@ function resolveCustomTool(toolId, tool, env) {
     }
   }
 
-  const strategy = tool.strategy ?? 'block-append';
-  const format = tool.format ?? 'markdown';
   if (!VALID_CUSTOM_STRATEGY.has(strategy)) {
     throw new Error(`strategy 无效：${strategy}`);
   }
+  const format = skillsOnly ? 'markdown' : tool.format ?? 'markdown';
   if (!VALID_FORMAT.has(format)) {
     throw new Error(`format 无效：${format}`);
   }
@@ -406,13 +414,15 @@ function resolveCustomTool(toolId, tool, env) {
       markers: null,
       budget: null,
       placement: null,
-      splitFilePath: null
+      splitFilePath: null,
+      profileMode: skillsOnly ? 'skills-only' : null
     },
     frontmatter: typeof tool.frontmatter === 'string' ? tool.frontmatter : '',
     entryPrimaryPath: entryPath,
     entryAlternatives: [],
     entryPath,
-    entryPathSource: 'default',
+    bootstrapPath: skillsOnly ? entryPath : null,
+    entryPathSource: skillsOnly ? 'profile' : 'default',
     entryPathProblem: null,
     entryPathBlocked: false,
     entryExists: fs.existsSync(entryPath),
@@ -449,11 +459,13 @@ function validateTool(tool, registryPath) {
   if (!tool.id) throw new Error(`${prefix} 存在缺少 id 的工具`);
   if (!tool.name) throw new Error(`${prefix} 中 ${tool.id} 缺少 name`);
   if (!tool.configRoot) throw new Error(`${prefix} 中 ${tool.id} 缺少 configRoot`);
-  if (!tool.entry?.path) throw new Error(`${prefix} 中 ${tool.id} 缺少 entry.path`);
+  if (!tool.entry?.path && tool.entry?.strategy !== 'skills-only') {
+    throw new Error(`${prefix} 中 ${tool.id} 缺少 entry.path`);
+  }
   if (!VALID_STRATEGY.has(tool.entry.strategy)) {
     throw new Error(`${prefix} 中 ${tool.id} 的 entry.strategy 无效：${tool.entry.strategy}`);
   }
-  if (!VALID_FORMAT.has(tool.entry.format)) {
+  if (tool.entry.strategy !== 'skills-only' && !VALID_FORMAT.has(tool.entry.format)) {
     throw new Error(`${prefix} 中 ${tool.id} 的 entry.format 无效：${tool.entry.format}`);
   }
   if (tool.entry.strategy === 'memory-block') {
