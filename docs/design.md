@@ -277,6 +277,7 @@
 | CodeBuddy CN | `~/.codebuddy` | `~/.codebuddy/rules/*.mdc` | `~/.codebuddy/skills/`（待验证） | 规则目录 `[实测]`；2026-10-26 复查 skills 目录不存在 |
 | QwenWork CN | `~/.qwenworkcn` | `~/.qwenworkcn/awareness/main/AGENTS.md` | `~/.qwenworkcn/skills/` | 包内加载路径与初始化模板确认 `[实测]`；配置根下的 `AGENTS.md`、`rules.md` 不自动加载；技能目录 `[实测]`；加载待新会话实测 |
 | WorkBuddy | `~/.workbuddy` | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md`（快照失效回落设备根 `~/.workbuddy/MEMORY.md`，此时工作台不写入；带标记区块 + 拆分文件） | `~/.workbuddy/skills/` | 用户级实际注入账号目录 `MEMORY.md` `[实测]`；账号目录按 `storage/skeleton/account-snapshot.json` 动态解析；工作台只写带标记区块，正文超预算时放 `memory/ai-workbench-global-rules.md`；项目级接受 `AGENTS.md` `[实测]`；技能目录 `[实测]` |
+| DeepSeek Harness | `~/.dsh` | `~/.dsh/AGENTS.md` | `~/.dsh/skills/` | 入口与技能根来自 `dsh-agent-instructions`、`dsh-skill-filesystem` 包文档 `[文档]`；2026-12-17 工作台块与技能 junction 已在本机部署 `[实测]`；加载与技能识别待新会话实测 |
 | Claude Code | `~/.claude` | `~/.claude/CLAUDE.md` | `~/.claude/skills/` | 配置根存在但 CLI 未安装 `[实测]`；预留未启用；路径 `[文档]` |
 | Codex CLI | `~/.codex` | `~/.codex/AGENTS.md` | `~/.codex/skills/` | 未安装 `[实测]`；路径 `[文档]` |
 | Lingma（旧） | `~/.lingma` | 无可靠全局入口 | — | `[不做]` |
@@ -350,6 +351,7 @@
 | CodeBuddy | `~/.codebuddy/rules/*.mdc` | `.mdc` 格式 `[文档]` + 目录 `[实测]` |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` 带标记区块（快照失效回落设备根） | 用户级实际注入账号目录 `MEMORY.md` `[实测]`；工作台注入带标记区块，正文超预算时放拆分文件；项目级接受 AGENTS.md `[实测]`；技能目录 `[实测]` |
 | QwenWork | `~/.qwenworkcn/awareness/main/AGENTS.md` | 启动时加载该入口，包内路径与初始化模板已确认 `[实测]`；配置根下的 AGENTS.md/rules.md 不自动加载；技能目录 `[实测]` |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | `dsh-agent-instructions` 首次请求加载用户全局 `$DSH_HOME/AGENTS.md` `[文档]`；2026-12-17 工作台块与技能 junction 已部署 `[实测]`；加载待新会话实测 |
 | Claude Code | `~/.claude/CLAUDE.md` | 是否原生读 AGENTS.md 随版本变化，未安装无法实测 `[文档]` |
 
 - 把 `AGENTS.md` 放在 `C:\Users\<用户>\AGENTS.md`，上述工具不会自动把它当全局配置加载 `[文档]`；本机该文件也不存在 `[实测]`。
@@ -679,6 +681,7 @@ dist/ENTRY.md + dist/manifest.json
 | CodeBuddy | `~/.codebuddy/rules/00-ai-workbench.mdc` | MDC + frontmatter | 新增独立文件；同名才合并 | `[待实测]` |
 | QwenWork | `~/.qwenworkcn/awareness/main/AGENTS.md` | Markdown | 新建；已有则追加块 | 路径 `[实测]`；加载 `[待实测]` |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` + `~/.workbuddy/memory/ai-workbench-global-rules.md`（快照失效时解析回落设备根，但不写入） | Markdown（无 BOM、LF） | 在账号记忆文件顶部写入带标记区块；超预算时只留钩子，正文放拆分文件；项目级 `AGENTS.md` 仍经项目挂载写入 | 账号路径与注入机制 `[实测]`；加载待新会话复述验证 |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | Markdown | 新建；已有则追加块 | 路径来自包文档 `[文档]`；工作台块与技能 junction 已于 2026-12-17 部署 `[实测]`；加载与技能识别 `[待实测]` |
 | Claude Code | `~/.claude/CLAUDE.md` | Markdown | 新建；已有则追加块 | 未安装，预留 |
 | Codex | `~/.codex/AGENTS.md` | Markdown | 新建；已有则追加块 | 未安装，预留 |
 

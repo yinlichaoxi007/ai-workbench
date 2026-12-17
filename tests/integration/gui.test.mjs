@@ -165,21 +165,21 @@ test('GUI 只开放只读动作，写入必须显式确认', machineSkip, async 
   const status = await call(server, 'status');
   assert.equal(status.status, 200);
   assert.equal(status.data.ok, true);
-  assert.equal(status.data.result.targets.length, 7);
+  assert.equal(status.data.result.targets.filter((target) => !target.custom).length, 8);
 
   const detect = await call(server, 'detect');
   assert.equal(detect.status, 200);
-  assert.equal(detect.data.result.tools.length, 7);
+  assert.equal(detect.data.result.tools.filter((tool) => !tool.custom).length, 8);
 
   const preview = await call(server, 'deploy', { dryRun: true });
   assert.equal(preview.status, 200);
   assert.equal(preview.data.result.dryRun, true);
-  assert.equal(preview.data.result.targets.length, 7);
+  assert.equal(preview.data.result.targets.filter((target) => !target.custom).length, 8);
   const guiSkillNames = preview.data.result.skills.skills.map((skill) => skill.name);
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(guiSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(preview.data.result.skills.tools.length, 7);
+  assert.equal(preview.data.result.skills.tools.filter((tool) => !tool.custom).length, 8);
 
   const check = await call(server, 'build', { check: true });
   assert.equal(check.status, 200);
@@ -224,7 +224,7 @@ test('GUI 主动备份写本地，未确认时拒绝', machineSkip, async (t) =>
   assert.equal(created.status, 200);
   assert.equal(created.data.result.subcommand, 'create');
   assert.equal(created.data.result.summary.created, 1);
-  assert.equal(created.data.result.summary.missing, 6);
+  assert.equal(created.data.result.summary.missing, 7);
   assert.equal(created.data.result.summary.failed, 0);
 
   const qoder = created.data.result.tools.find((tool) => tool.id === 'qoder-cn');
@@ -1407,7 +1407,7 @@ test('GUI 诊断页读取状态并生成 zip 诊断包', machineSkip, async (t) 
     ['README.md', 'summary.json', 'status.json', 'doctor.json', 'log.json', 'paths.json']
   );
   assert.equal(result.summary.machine.host, os.hostname());
-  assert.equal(result.summary.paths.tools, 7);
+  assert.equal(result.summary.paths.tools, 8);
   assert.ok(result.summary.log.total >= 1);
   assert.equal(result.summary.deploy.summary.ok >= 1, true);
   assert.equal(typeof result.health.ok, 'boolean');

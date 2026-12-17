@@ -132,8 +132,8 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
 
   const data = JSON.parse(result.stdout);
   assert.equal(data.dryRun, true);
-  assert.equal(data.targets.length, 7);
-  assert.equal(data.summary.total, 7);
+  assert.equal(data.targets.filter((target) => !target.custom).length, 8);
+  assert.equal(data.summary.total, data.targets.length);
   assert.equal(data.summary.manual, 0);
 
   const allowed = new Set([
@@ -164,7 +164,7 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(repoSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(data.skills.tools.length, 7);
+  assert.equal(data.skills.tools.filter((tool) => !tool.custom).length, 8);
   const qoderSkills = data.skills.tools.find((tool) => tool.id === 'qoder-cn');
   assert.ok(['create-directory', 'ready'].includes(qoderSkills.action));
   assert.ok(['create-junction', 'unchanged'].includes(qoderSkills.links[0].action));
@@ -946,7 +946,7 @@ test('backup create 主动备份现有入口且不改动入口文件', machineSk
   assert.equal(empty.status, 0, empty.stderr);
   const emptyResult = JSON.parse(empty.stdout);
   assert.equal(emptyResult.summary.created, 0);
-  assert.equal(emptyResult.summary.missing, 7);
+  assert.equal(emptyResult.summary.missing, 8);
   assert.equal(emptyResult.summary.failed, 0);
   assert.equal(fs.existsSync(path.join(sandbox.repo, 'state', 'backups')), false);
 
@@ -958,7 +958,7 @@ test('backup create 主动备份现有入口且不改动入口文件', machineSk
   const created = JSON.parse(createdRun.stdout);
   assert.equal(created.subcommand, 'create');
   assert.equal(created.summary.created, 1);
-  assert.equal(created.summary.missing, 6);
+  assert.equal(created.summary.missing, 7);
   assert.equal(created.ok, true);
 
   const qoder = created.tools.find((tool) => tool.id === 'qoder-cn');
@@ -1706,7 +1706,7 @@ test('status 与 doctor --parity 可读取', machineSkip, () => {
   const status = runCli(['status', '--json']);
   assert.equal(status.status, 0, status.stderr);
   const statusData = JSON.parse(status.stdout);
-  assert.equal(statusData.targets.length, 7);
+  assert.equal(statusData.targets.filter((target) => !target.custom).length, 8);
 
   const doctor = runCli(['doctor', '--parity', '--json']);
   assert.equal(doctor.status, 0, doctor.stderr);
@@ -2898,7 +2898,7 @@ test('diagnose 生成诊断目录与 zip，且不包含机器设置值或内容�
   );
   assert.equal(diagnosis.summary.build.contentHash, built.contentHash);
   assert.equal(diagnosis.summary.machine.host, os.hostname());
-  assert.equal(diagnosis.summary.paths.tools, 7);
+  assert.equal(diagnosis.summary.paths.tools, 8);
   assert.ok(diagnosis.summary.log.total >= 1);
   assert.equal(Array.isArray(diagnosis.issues), true);
 

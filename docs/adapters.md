@@ -11,6 +11,7 @@
 | CodeBuddy CN | `~/.codebuddy` | `rules/00-ai-workbench.mdc` | 不存在 | 不存在 | 是 |
 | QwenWork CN | `~/.qwenworkcn` | `awareness/main/AGENTS.md` | 不存在 | 存在 | 是 |
 | WorkBuddy | `~/.workbuddy` | `user-<uid>-<企业或个人>/MEMORY.md` + `memory/ai-workbench-global-rules.md`（未绑定回落设备根 `MEMORY.md`） | 存在 | 存在 | 是（记忆注入） |
+| DeepSeek Harness | `~/.dsh` | `AGENTS.md` | 存在；工作台块已部署 | 存在；技能 junction 已部署 | 是 |
 | Claude Code | `~/.claude` | `CLAUDE.md` | 不存在 | 不存在 | 否（预留） |
 | Codex CLI | `~/.codex` | `AGENTS.md` | 配置根不存在 | 不存在 | 否（预留） |
 
@@ -20,6 +21,7 @@
 - Trae 设置中的“导入 AGENTS.md”（`AI.rules.import.IMPORT_AGENTS_MD`）只导入工作区根目录的 AGENTS.md，不是用户级入口；用户级仍为 `user_rules` `[实测]`。
 - QwenWork 用户级入口由应用启动时加载 `awareness/main/AGENTS.md`，应用包内路径与初始化模板均已确认；配置根下的 `AGENTS.md`、`rules.md` 不自动加载 `[实测]`，加载行为待新会话抽检。
 - WorkBuddy 用户级只自动加载 `MEMORY.md`、`SOUL.md`、`IDENTITY.md`、`USER.md` 等人设/记忆文件，AGENTS.md 仅项目级支持 `[实测]`。用户级记忆实际位于账号目录 `user-<uid>-<企业或个人>/MEMORY.md`（应用包内账号目录规则与运行日志均已确认）；工作台从 `storage/skeleton/account-snapshot.json` 的 `primary` 读取 `uid` 与 `enterpriseId` 动态生成路径，不硬编码账号标识。快照缺失、结构非法、超过 4096 字节或保存超过 30 天时，应用视为未绑定并回落到设备根 `MEMORY.md`；工作台同步回落解析结果但不再写入设备根，而是把该目标标记为需人工并阻止部署，按配置根下有无账号目录区分“疑似已登出”与“未检测到已登录账号”，先登录 WorkBuddy 再部署，确认要固定入口时用 `tools.workbuddy.entryPath` 显式覆盖。工作台在解析出的记忆文件写入 `USER-GLOBAL-RULES` 标记区块：区块与现有记忆共享每会话约 4000 字符注入额度，超出时只保留指向拆分文件的钩子 `[实测]`；写入保持原文件无 BOM 与 LF 形态，完整规则放 `memory/ai-workbench-global-rules.md`。
+- DeepSeek Harness：`dsh-agent-instructions` README 确认首次请求先加载用户全局 `$DSH_HOME/AGENTS.md`；`dsh-skill-filesystem` README 确认用户 DSH 技能根 `<dshHome>/skills`（rank 400）。2026-12-17 本机已部署工作台块与技能 junction；DSH 新会话是否加载入口、识别技能仍待实测。
 - Qoder 用户级 `AGENTS.md`、CodeBuddy `.mdc`、Claude/Codex 路径：官方文档或社区资料，尚未在本机验证加载。
 - Qoder/Trae/CodeBuddy 技能目录当前不存在；以后接入技能时由部署流程创建或报告，不要把“目录不存在”当成“不支持”。
 
@@ -34,6 +36,7 @@
 | CodeBuddy CN | 安装目录 `resources/app/product.json` | `version` | `genieVersion` 作为详情 |
 | QwenWork CN | `{configRoot}/.status.json` | `version` | 应用状态文件 |
 | WorkBuddy | 安装目录 `resources/install-manifest.json` | `appVersion` | manifest 的 `version` 是 schema 版本，不可用 |
+| DeepSeek Harness | — | — | 当前未登记稳定版本文件；不填版本要求时不核对 |
 
 - 候选路径支持 `{configRoot}`、`${NAME}`、`%NAME%` 与 `~` 展开；按顺序读取第一个可用字段。
 - 安装目录不在 `%ProgramFiles%` 或 `%LOCALAPPDATA%/Programs` 时，在机器档案 `## 设置` 的 `env` 中定义 `AIWB_TRAE_CN_HOME`、`AIWB_CODEBUDDY_HOME`、`AIWB_WORKBUDDY_HOME` 指向安装根目录（含主程序 exe 的目录）；变量未定义只影响对应候选，不影响标准路径。
@@ -50,6 +53,7 @@
 | CodeBuddy CN | `separate-file` | 新增独立 `.mdc`，带 frontmatter |
 | QwenWork CN | `block-append` | 写 `~/.qwenworkcn/awareness/main/AGENTS.md`，不加备选 |
 | WorkBuddy | `memory-block` | 在账号记忆文件顶部写入 `USER-GLOBAL-RULES` 区块；快照失效时不写设备根，目标按需人工阻止，先登录再部署；区块加现有记忆超出预算时只写钩子，正文写 `memory/ai-workbench-global-rules.md`；不支持手工合并 |
+| DeepSeek Harness | `block-append` | 写 `~/.dsh/AGENTS.md`；入口不存在则新建，存在则追加工作台块 |
 | Claude Code | `block-append` | 预留；确认安装并启用后再部署 |
 | Codex CLI | `block-append` | 预留；确认安装并启用后再部署 |
 

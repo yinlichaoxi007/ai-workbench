@@ -86,11 +86,28 @@ function customTool(root, overrides = {}) {
 test('加载全部目标并展开 home 路径', () => {
   const tools = loadTargets(repoRoot);
 
-  assert.equal(tools.length, 7);
+  const builtIn = tools.filter((tool) => !tool.custom);
+  assert.equal(builtIn.length, 8);
   assert.deepEqual(
-    tools.map((tool) => tool.id),
-    ['qoder-cn', 'trae-cn', 'codebuddy', 'qwenwork-cn', 'workbuddy', 'claude-code', 'codex']
+    builtIn.map((tool) => tool.id),
+    [
+      'qoder-cn',
+      'trae-cn',
+      'codebuddy',
+      'qwenwork-cn',
+      'workbuddy',
+      'deepseek-harness',
+      'claude-code',
+      'codex'
+    ]
   );
+
+  const deepseekHarness = tools.find((tool) => tool.id === 'deepseek-harness');
+  assert.equal(deepseekHarness.enabled, true);
+  assert.equal(deepseekHarness.entry.strategy, 'block-append');
+  assert.equal(deepseekHarness.entry.format, 'markdown');
+  assert.match(deepseekHarness.entryPath, /\.dsh[\\/]AGENTS\.md$/);
+  assert.match(deepseekHarness.skillsDir, /\.dsh[\\/]skills$/);
 
   const qoder = tools.find((tool) => tool.id === 'qoder-cn');
   assert.equal(qoder.enabled, true);
@@ -306,7 +323,7 @@ test('自定义工具并入目标列表，配置目录不存在也可解析', (t
   const tools = loadTargets(root, { hostname: HOST });
   const custom = tools.find((tool) => tool.id === 'my-tool');
 
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 9);
   assert.ok(custom);
   assert.equal(custom.custom, true);
   assert.equal(custom.status, 'unverified');

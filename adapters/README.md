@@ -11,6 +11,7 @@
 | CodeBuddy CN | `~/.codebuddy/rules/00-ai-workbench.mdc` | 新增独立文件 | 规则目录已实测 | 2026-10-26 复查目录不存在 |
 | QwenWork CN | `~/.qwenworkcn/awareness/main/AGENTS.md` | 追加工作台块 | 应用启动加载路径与初始化模板已实测；加载待抽检；配置根下 AGENTS.md/rules.md 不自动加载 | 技能目录已实测 |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md`（未绑定回落 `~/.workbuddy/MEMORY.md`；拆分 `memory/ai-workbench-global-rules.md`） | 记忆注入区块；超预算只保留钩子 | 用户级只加载记忆/人设文件；账号目录按 `storage/skeleton/account-snapshot.json` 动态解析，应用包与日志均已确认；规则复述与项目级加载待抽检 | 技能目录已实测 |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | 追加工作台块 | `dsh-agent-instructions` 文档确认首次请求先加载用户全局 `$DSH_HOME/AGENTS.md`；2026-12-17 本机已部署工作台块；新会话加载待抽检 | `dsh-skill-filesystem` 文档确认用户 DSH 技能根 `<dshHome>/skills`；本机 `~/.dsh/skills` 与技能 junction 已部署，DSH 是否识别待实测 |
 | Claude Code | `~/.claude/CLAUDE.md`（备选 `AGENTS.md`） | 追加工作台块 | 官方文档；配置根存在但 CLI 未安装 | 官方文档；目录不存在 |
 | Codex CLI | `~/.codex/AGENTS.md` | 追加工作台块 | 官方文档；本机未安装 | 官方文档 |
 

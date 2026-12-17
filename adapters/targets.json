@@ -141,6 +141,22 @@
       "enabled": true
     },
     {
+      "id": "deepseek-harness",
+      "name": "DeepSeek Harness",
+      "configRoot": "~/.dsh",
+      "entry": {
+        "path": "~/.dsh/AGENTS.md",
+        "alternatives": [],
+        "format": "markdown",
+        "strategy": "block-append"
+      },
+      "skillsDir": "~/.dsh/skills",
+      "status": "documented",
+      "skillsStatus": "unverified",
+      "enabled": true,
+      "notes": "用户全局入口为 $DSH_HOME/AGENTS.md，由 dsh-agent-instructions 在首次请求加载；技能根为 <dshHome>/skills，由 dsh-skill-filesystem 扫描。2026-12-17 本机已部署入口块与技能 junction；DSH 新会话是否加载入口、识别技能仍待实测。"
+    },
+    {
       "id": "claude-code",
       "name": "Claude Code",
       "configRoot": "~/.claude",
