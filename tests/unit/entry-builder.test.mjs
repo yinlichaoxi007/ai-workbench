@@ -101,3 +101,29 @@ test('构建清单登记规则、模板、机器档案和版本', (t) => {
   assert.equal(built.manifest.contentHash, built.contentHash);
   assert.equal(built.manifest.blockHash, built.blockHash);
 });
+
+test('本机规则进入入口并计入内容哈希，删除后小节消失', (t) => {
+  const root = makeRepo(t);
+  const before = buildAt(root, new Date(2026, 9, 26, 12, 0, 0));
+  const localDir = path.join(root, 'local', 'rules');
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(localDir, 'local-notes.md'),
+    '# 本机补充\n\n- 只在本机生效的约定。\n',
+    'utf8'
+  );
+
+  const built = buildAt(root, new Date(2026, 9, 26, 12, 0, 0));
+  assert.match(built.content, /## 本机规则/);
+  assert.match(built.content, /`local\/rules\/local-notes\.md`：本机补充/);
+  assert.match(built.content, /与仓库规则冲突时以本机规则为准/);
+  assert.equal(built.localRules.length, 1);
+  assert.equal(built.manifest.localRules[0].name, 'local-notes');
+  assert.ok(built.sources.some((source) => source.path === 'local/rules/local-notes.md'));
+  assert.notEqual(built.contentHash, before.contentHash);
+
+  fs.rmSync(localDir, { recursive: true, force: true });
+  const after = buildAt(root, new Date(2026, 9, 26, 12, 0, 0));
+  assert.equal(after.content.includes('## 本机规则'), false);
+  assert.equal(after.contentHash, before.contentHash);
+});

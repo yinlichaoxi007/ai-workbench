@@ -29,6 +29,7 @@ export function parseArgs(argv) {
     else if (arg === '--force') options.force = true;
     else if (arg === '--build') options.build = true;
     else if (arg === '--local') options.local = true;
+    else if (arg === '--confirm-manual') options.confirmManual = true;
     else if (arg === '--open') options.open = true;
     else if (arg === '--port') {
       const value = args[index + 1];
@@ -106,13 +107,13 @@ export function parseArgs(argv) {
     } else if (arg === '--mode') {
       const value = args[index + 1];
       if (!value || value.startsWith('-')) {
-        throw new Error('--mode 需要一个值：auto、local 或 append');
+        throw new Error('--mode 需要一个值：auto、local、append 或 none');
       }
       options.mode = value;
       index += 1;
     } else if (arg.startsWith('--mode=')) {
       const value = arg.slice('--mode='.length);
-      if (!value) throw new Error('--mode 需要一个值：auto、local 或 append');
+      if (!value) throw new Error('--mode 需要一个值：auto、local、append 或 none');
       options.mode = value;
     } else if (arg === '--expected-hash') {
       const value = args[index + 1];
@@ -123,6 +124,17 @@ export function parseArgs(argv) {
       const value = arg.slice('--expected-hash='.length);
       if (!value) throw new Error('--expected-hash 需要一个文件哈希');
       options.expectedFileHash = value;
+    } else if (arg === '--status') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('-')) {
+        throw new Error('--status 需要一个值：active 或 deprecated');
+      }
+      options.status = value;
+      index += 1;
+    } else if (arg.startsWith('--status=')) {
+      const value = arg.slice('--status='.length);
+      if (!value) throw new Error('--status 需要一个值：active 或 deprecated');
+      options.status = value;
     } else if (arg === '--title' || arg === '--description') {
       const value = args[index + 1];
       if (!value || value.startsWith('-')) {

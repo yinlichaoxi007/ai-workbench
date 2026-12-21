@@ -11,10 +11,6 @@ import { loadMachine } from '../lib/machine.mjs';
 import { findBlock, removeBlock } from '../lib/merge-engine.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { listSkills } from '../lib/skills-index.mjs';
-import {
-  applySkillProfileRemoval,
-  planSkillProfileRemoval
-} from '../lib/skill-profile.mjs';
 import { skillSourceDirs } from '../lib/skill-sources.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
@@ -135,14 +131,6 @@ function uninstallLogEntries(targets, applied) {
       detail: { removed: applied.skills.summary.removed }
     });
   }
-  if (applied.skills?.summary?.profileRemoved > 0) {
-    entries.push({
-      action: 'uninstall-profile',
-      target: '本机引导文件',
-      result: 'removed',
-      detail: { removed: applied.skills.summary.profileRemoved }
-    });
-  }
   if (applied.skills?.summary?.failed > 0) {
     entries.push({
       action: 'uninstall-skills',
@@ -183,27 +171,8 @@ function selectTools(tools, toolId) {
 
 function planEntry(tool, stored, force) {
   if (tool.entry.strategy === 'skills-only') {
-    return {
-      id: tool.id,
-      name: tool.name,
-      strategy: tool.entry.strategy,
-      entryPath: null,
-      markers: null,
-      splitFile: null,
-      splitBackup: null,
-      storedEntryPath: null,
-      currentHash: null,
-      storedHash: null,
-      blockHash: null,
-      storedBlockHash: null,
-      canForce: false,
-      status: 'absent',
-      reason: '没有用户级文件入口，无需移除入口块',
-      applyStatus: null,
-      backup: null
-    };
+    return planSkillsOnlyEntry(tool, stored, force);
   }
-
   const entryPath =
     stored?.entryPath && fs.existsSync(stored.entryPath) ? stored.entryPath : tool.entryPath;
   const markers = tool.entry.markers ?? null;
@@ -313,6 +282,60 @@ function planEntry(tool, stored, force) {
   });
 }
 
+function planSkillsOnlyEntry(tool, stored, force) {
+  const entryPath =
+    stored?.entryPath && fs.existsSync(stored.entryPath) ? stored.entryPath : tool.entryPath;
+  const base = {
+    id: tool.id,
+    name: tool.name,
+    strategy: tool.entry.strategy,
+    entryPath,
+    markers: null,
+    splitFile: null,
+    splitBackup: null,
+    storedEntryPath: stored?.entryPath ?? null,
+    currentHash: null,
+    storedHash: stored?.fileHash ?? null,
+    blockHash: null,
+    storedBlockHash: stored?.blockHash ?? null,
+    canForce: false,
+    applyStatus: null,
+    backup: null,
+    profileMode: 'skills-only'
+  };
+
+  if (!fs.existsSync(entryPath)) {
+    return { ...base, status: 'absent', reason: '引导文件不存在' };
+  }
+
+  const currentHash = sha256(fs.readFileSync(entryPath));
+  if (!stored) {
+    if (!force) {
+      return {
+        ...base,
+        currentHash,
+        status: 'blocked',
+        canForce: true,
+        reason: '发现引导文件但没有部署记录，确认删除时加 --force'
+      };
+    }
+    return { ...base, currentHash, status: 'delete-file', reason: '没有部署记录，将按 --force 删除引导文件' };
+  }
+  if (stored.fileHash !== currentHash) {
+    if (!force) {
+      return {
+        ...base,
+        currentHash,
+        status: 'blocked',
+        canForce: true,
+        reason: '引导文件与部署记录不一致，确认删除时加 --force'
+      };
+    }
+    return { ...base, currentHash, status: 'delete-file', reason: '引导文件与部署记录不一致，将按 --force 删除' };
+  }
+  return { ...base, currentHash, status: 'delete-file', reason: '将删除本机引导文件并移除部署记录' };
+}
+
 function planSplitFile(tool, stored, force) {
   const splitPath = tool.entry.splitFilePath;
   if (!splitPath) return null;
@@ -363,13 +386,7 @@ function planSkillsRemoval(repoRoot, tools) {
     dir: skill.dir,
     scope: skill.scope
   }));
-  const toolPlans = tools.map((tool) => {
-    const plan = planToolSkills(tool, skills);
-    return {
-      ...plan,
-      profile: tool.entry.strategy === 'skills-only' ? planSkillProfileRemoval(tool) : null
-    };
-  });
+  const toolPlans = tools.map((tool) => planToolSkills(tool, skills));
   const links = toolPlans.flatMap((tool) => tool.links);
   const toolConflicts = toolPlans.filter((tool) => tool.action === 'conflict').length;
 
@@ -387,9 +404,6 @@ function planSkillsRemoval(repoRoot, tools) {
       removed: 0,
       conflict: links.filter((link) => link.action === 'conflict').length + toolConflicts,
       absent: links.filter((link) => link.action === 'absent').length,
-      profileRemove: toolPlans.filter((tool) => tool.profile?.action === 'remove').length,
-      profileRemoved: 0,
-      profileConflict: toolPlans.filter((tool) => tool.profile?.action === 'conflict').length,
       failed: 0
     },
     ok: toolConflicts === 0 && links.every((link) => link.action !== 'conflict'),
@@ -598,6 +612,13 @@ function applyEntryRemoval(repoRoot, target, now) {
     throw new Error('入口在预演后发生变化，未卸载');
   }
 
+  if (target.profileMode === 'skills-only') {
+    fs.unlinkSync(target.entryPath);
+    if (fs.existsSync(target.entryPath)) throw new Error('引导文件删除后仍然存在');
+    target.applyStatus = 'deleted';
+    return;
+  }
+
   const backup = createBackup(repoRoot, {
     toolId: target.id,
     entryPath: target.entryPath,
@@ -686,7 +707,6 @@ function applySkillsRemoval(plan) {
 
   let removed = 0;
   let failed = 0;
-  let profileRemoved = 0;
   for (const tool of result.tools) {
     let toolFailed = 0;
     let toolRemoved = 0;
@@ -709,21 +729,6 @@ function applySkillsRemoval(plan) {
       }
     }
 
-    try {
-      tool.profile = applySkillProfileRemoval(tool.profile);
-      if (tool.profile?.applyStatus === 'removed') {
-        profileRemoved += 1;
-        toolRemoved += 1;
-      }
-    } catch (error) {
-      if (tool.profile) {
-        tool.profile.applyStatus = 'failed';
-        tool.profile.error = error.message;
-      }
-      toolFailed += 1;
-      failed += 1;
-    }
-
     if (toolFailed > 0) tool.applyStatus = 'failed';
     else if (toolRemoved > 0) tool.applyStatus = 'removed';
     else tool.applyStatus = 'skipped';
@@ -732,8 +737,7 @@ function applySkillsRemoval(plan) {
   result.summary = {
     ...result.summary,
     removed,
-    failed,
-    profileRemoved
+    failed
   };
   result.ok = plan.ok && failed === 0;
   return result;
@@ -797,9 +801,6 @@ function summarize(targets, skills, global) {
     skillsRemoved: skills.summary.removed,
     skillsConflict: skills.summary.conflict,
     skillsFailed: skills.summary.failed,
-    profileRemove: skills.summary.profileRemove ?? 0,
-    profileRemoved: skills.summary.profileRemoved ?? 0,
-    profileConflict: skills.summary.profileConflict ?? 0,
     globalRemove: global?.status === 'remove-junction' ? 1 : 0,
     globalRemoved: global?.applyStatus === 'removed' ? 1 : 0
   };
@@ -822,7 +823,6 @@ function fingerprint(targets, skills, global) {
     skills: skills.tools.map((tool) => [
       tool.id,
       tool.action,
-      tool.profile ? [tool.profile.path, tool.profile.action] : null,
       tool.links.map((link) => [link.skill, link.action, link.currentTarget])
     ]),
     global: global

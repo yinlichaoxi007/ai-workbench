@@ -7,12 +7,13 @@ import { loadMachine } from './machine.mjs';
 import { blockContentHash } from './merge-engine.mjs';
 import { toPosixPath } from './paths.mjs';
 import { listSkills, renderSkillsIndex } from './skills-index.mjs';
+import { listLocalRules, renderLocalRulesSection } from './rules-index.mjs';
 import { formatLocalIso } from './time.mjs';
 
 const REFERENCE_KEYS = ['工作参考资料', '个人资料', '学习资料', '其他资料', '工作计划总结'];
 const SOURCE_DIRS = ['content/rules', 'content/templates', 'content/skills'];
-/** 本机技能目录：存在时一并计入构建源，使本机技能变更也能触发入口重建。 */
-const LOCAL_SKILL_DIR = 'local/skills';
+/** 本机内容目录：存在时一并计入构建源，使本机规则/技能变更也能触发入口重建。 */
+const LOCAL_CONTENT_DIRS = ['local/rules', 'local/skills'];
 
 /**
  * 读取源文件并生成入口内容，不写入磁盘。
@@ -33,6 +34,7 @@ export function buildEntry(repoRoot, options = {}) {
   const now = options.now instanceof Date ? options.now : new Date();
   const machine = loadMachine(repoRoot, options.hostname);
   const skills = listSkills(repoRoot);
+  const localRules = listLocalRules(repoRoot);
 
   for (const key of ['项目父级', '全局工作台']) {
     if (!machine.paths[key]) {
@@ -72,7 +74,8 @@ export function buildEntry(repoRoot, options = {}) {
     projectRoot: machine.paths['项目父级'],
     globalWorkbench: machine.paths['全局工作台'],
     referenceDirs: renderReferenceDirs(machine.paths),
-    skillsList: renderSkillsIndex(skills)
+    skillsList: renderSkillsIndex(skills),
+    localRulesSection: renderLocalRulesSection(localRules)
   };
 
   const content = [
@@ -93,6 +96,7 @@ export function buildEntry(repoRoot, options = {}) {
     generatedAt,
     machine,
     skills,
+    localRules,
     sources,
     manifest: {
       version: 1,
@@ -106,6 +110,11 @@ export function buildEntry(repoRoot, options = {}) {
         name: skill.name,
         description: skill.description,
         file: skill.relativeFile
+      })),
+      localRules: localRules.map((rule) => ({
+        name: rule.name,
+        title: rule.title,
+        file: rule.relativeFile
       }))
     }
   };
@@ -216,8 +225,9 @@ function collectSourceFiles(repoRoot, machineFilePath) {
   const versionFile = path.join(repoRoot, 'VERSION');
   if (fs.existsSync(versionFile)) files.push(versionFile);
 
-  const sourceDirs = [...SOURCE_DIRS];
-  if (fs.existsSync(path.join(repoRoot, LOCAL_SKILL_DIR))) sourceDirs.push(LOCAL_SKILL_DIR);
+  const sourceDirs = [...SOURCE_DIRS, ...LOCAL_CONTENT_DIRS.filter((relativeDir) =>
+    fs.existsSync(path.join(repoRoot, relativeDir))
+  )];
 
   for (const relativeDir of sourceDirs) {
     const absoluteDir = path.join(repoRoot, relativeDir);

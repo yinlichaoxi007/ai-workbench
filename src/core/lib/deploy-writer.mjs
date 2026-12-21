@@ -10,7 +10,9 @@ const WRITABLE_ACTIONS = new Set([
   'create-file',
   'append-block',
   'insert-block',
-  'update-block'
+  'update-block',
+  'create-profile',
+  'update-profile'
 ]);
 
 /**
@@ -60,6 +62,10 @@ export function applyTargetPlan({ repoRoot, target, plan, now = new Date() }) {
     return applyMemoryPlan({ repoRoot, target, plan, current, now });
   }
 
+  if (target.strategy === 'skills-only') {
+    return applyProfilePlan({ target, plan });
+  }
+
   const nextText = buildNextText({ current, plan, target });
   const buffer = encodeText(nextText, {
     encoding: current.exists ? current.encoding : 'utf-8',
@@ -95,6 +101,36 @@ export function applyTargetPlan({ repoRoot, target, plan, now = new Date() }) {
     blockHash: plan.blockHash,
     fileHash: sha256(buffer),
     backup: backup?.relativeDir ?? null,
+    adopted: false
+  };
+}
+
+function applyProfilePlan({ target, plan }) {
+  const profilePath = plan.entryPath ?? target.entryPath;
+  let currentHash = null;
+  if (fs.existsSync(profilePath)) {
+    currentHash = sha256(fs.readFileSync(profilePath));
+  }
+  if (currentHash !== (plan.fileHash ?? null)) {
+    throw new Error(
+      `引导文件在预演后发生变化，未写入：${profilePath}。请重新运行 deploy 预演确认。`
+    );
+  }
+
+  const buffer = Buffer.from(plan.profileText, 'utf8');
+  atomicWriteFile(profilePath, buffer);
+  const written = fs.readFileSync(profilePath);
+  if (sha256(written) !== plan.profileHash) {
+    throw new Error('写后引导文件哈希与计划不一致');
+  }
+
+  return {
+    status: 'written',
+    action: plan.action,
+    blockHash: plan.profileHash,
+    fileHash: plan.profileHash,
+    backup: null,
+    profileMode: 'skills-only',
     adopted: false
   };
 }

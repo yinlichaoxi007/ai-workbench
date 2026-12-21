@@ -30,6 +30,9 @@ node src/cli/main.mjs content list
 node src/cli/main.mjs content read rule <规则名称>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径> --expected-hash <读取时的哈希> --apply
+# 停用/启用（默认预演，--apply 需带读取时的哈希）
+node src/cli/main.mjs content status skill <技能名称> --status deprecated
+node src/cli/main.mjs content status skill <技能名称> --status deprecated --expected-hash <读取时的哈希> --apply
 node src/cli/main.mjs content new-rule <slug> --title "标题" --build
 node src/cli/main.mjs content new-skill <name> --description "触发场景" --build
 node src/cli/main.mjs gui --open
@@ -51,15 +54,23 @@ node scripts/install-global.mjs --apply
 
 ## 新增或修改规则
 
-1. 新增规则运行 `content new-rule <slug> --title "标题"`：自动取下一个两位编号，并在 `00-index.md` 的阅读顺序和文件职责表登记。
-2. 也可以手工新建 `content/rules/<编号>-<短横线名称>.md`，但要同时补 `00-index.md`，否则 `content lint` 会报错。
-3. 修改规则只改 `content/rules/` 下的正文，不要改各 AI 工具目录中的入口副本。
-4. 只有“每次都必须遵守”的条目才同步到 `content/templates/entry-essentials.md`；入口不放规则全文。
-5. 运行 `content lint`，确认命名、编号、索引和路径合规。
-6. 运行 `build`，检查 `dist/ENTRY.md` 的索引和最小铁律。
-7. 运行 `deploy --dry-run`，确认将影响的工具和动作；有 `manual` 时先处理原因。
-8. 运行 `deploy --apply`；写入前自动备份，失败会回滚当前文件并停止后续目标。
-9. 部署完运行 `status` 与 `doctor`，再用各工具新会话抽检。
+规则分两类来源，判定标准是**是否所有机器都适用**：
+
+| 来源 | 位置 | 是否进仓库 | 适用 |
+|---|---|---|---|
+| 仓库规则 | `content/rules/<编号>-<名称>.md` | 是，随仓库分发 | 跨机器通用的约定 |
+| 本机规则 | `local/rules/<名称>.md` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只在本机生效的补充约定（本机环境、特定项目、临时口径） |
+
+1. 新增仓库规则运行 `content new-rule <slug> --title "标题"`：自动取下一个两位编号，并在 `00-index.md` 的阅读顺序和文件职责表登记。
+2. 新增本机规则运行 `content new-rule <slug> --title "标题" --local`：写到 `local/rules/`，不编号、不登记索引，构建时自动列入入口的「本机规则」小节；与仓库规则冲突时以本机规则为准。GUI 内容页新建时默认勾选“建到本机目录”，取消勾选才建仓库规则或技能。
+3. 也可以手工新建 `content/rules/<编号>-<短横线名称>.md`，但要同时补 `00-index.md`，否则 `content lint` 会报错；本机规则手工放 `local/rules/<小写短横线名称>.md` 即可，文件名不要带两位编号，也不要叫 `00-index.md`。
+4. 修改规则只改对应来源目录下的正文，不要改各 AI 工具目录中的入口副本；本机规则允许写盘符路径，仓库规则不允许。
+5. 只有“每次都必须遵守”的条目才同步到 `content/templates/entry-essentials.md`；入口不放规则全文。
+6. 运行 `content lint`，确认命名、编号、索引和路径合规。
+7. 运行 `build`，检查 `dist/ENTRY.md` 的索引、最小铁律与本机规则小节。
+8. 运行 `deploy --dry-run`，确认将影响的工具和动作；有 `manual` 时先处理原因。
+9. 运行 `deploy --apply`；写入前自动备份，失败会回滚当前文件并停止后续目标。
+10. 部署完运行 `status` 与 `doctor`，再用各工具新会话抽检。
 
 ## 新增或修改技能
 
@@ -70,9 +81,9 @@ node scripts/install-global.mjs --apply
 | 仓库技能 | `content/skills/<name>/` | 是，随仓库分发 | 其他用户也用得上的通用技能 |
 | 本机技能 | `local/skills/<name>/` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只对本机有意义（院内系统、本机环境） |
 
-进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再迁移。
+进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再用 `content promote` 迁移。
 
-1. 新增运行 `content new-skill <name> --description "触发场景"`；本机技能加 `--local`。名称只能用小写字母、数字和短横线。
+1. 新增运行 `content new-skill <name> --description "触发场景"`；本机技能加 `--local`。GUI 新建技能默认勾选“建到本机目录”，取消勾选才写 `content/skills/`。名称只能用小写字母、数字和短横线。
 2. 每个技能一个目录加 `SKILL.md`，可带 `scripts/`、`references/` 等资源；两类来源目录结构完全一致。
 3. `SKILL.md` 的 frontmatter 必须有 `name` 和 `description`，且 `name` 与目录名一致；`description` 写清什么时候使用。
 4. 两类技能都不要写本机盘符绝对路径；需要本机地址、路径时从机器档案取。仓库技能违反会被 `content lint` 拒绝，本机技能只提醒。
@@ -81,13 +92,59 @@ node scripts/install-global.mjs --apply
 7. 内置技能 `aiwb` 不能删除，也不能取消 `builtin: true`；需要调整时修改文件，再重新 lint、build、deploy。
 8. 同名技能只保留一份：以仓库技能为准，本机同名项被忽略并给出提醒。
 
+## 本机内容迁移到仓库
+
+本机规则或技能确认“其他机器也用得上”后，用 `content promote` 迁移，不要手工复制后两处各留一份。
+
+1. 预演：`aiwb content promote <rule|skill> <名称>` 只读。输出目标位置、规则将占用的编号与 `00-index.md` 登记动作、技能整目录文件数、脱敏命中（类型 + 行号 + 列号）、人工确认清单、将删除的本地副本。
+2. 看脱敏结果。阻断项必须先改 `local/rules` 或 `local/skills` 里的正文，改完重新预演；只提醒项（IP、疑似 UUID）确认无风险后可继续。
+3. 逐项完成“人工确认盲区”，确认全部无涉密后执行：`aiwb content promote <rule|skill> <名称> --apply --confirm-manual`。缺少 `--confirm-manual` 时只返回待确认状态、不写文件，并以退出码 2 提醒。写入还要求脱敏零阻断、目标不存在、内容处于启用状态；写入后自动校验并重建构建，任何一步失败会回滚仓库文件、索引和本地副本。
+4. 迁移成功会删除本地副本：规则删除 `local/rules/<名称>.md`，技能删除 `local/skills/<名称>/`。技能还有部署链接指向旧位置，随后运行 `deploy --dry-run` → `deploy --apply`，失效链接会被识别并重建。
+5. 再运行 `content lint`、`build --check`、`doctor` 确认状态。
+
+命令目前只提供 CLI；GUI 内容页不开放迁移入口，避免在页面上绕过脱敏审计。
+
+### 人工确认盲区
+
+自动审计只能识别固定格式，以下七类必须逐项人工确认，预演会以 `[ ]` 清单列出；有二进制附件时额外列出实际文件路径。全部确认无涉密后才加 `--confirm-manual`：
+
+1. **客户与项目**：客户名称、项目代号、合同/投标/报价、未公开的进度或数据。
+2. **内部系统与网络**：内部系统名、内网域名、非本机主机名、拓扑、端口用途。
+3. **他人个人信息**：同事姓名、工号、手机号、邮箱、聊天记录、照片。
+4. **图片与截图**：图片、截图、录屏中的文字、界面、水印和人员信息。
+5. **二进制附件**：docx/pdf/xlsx/zip/图片等已跳过扫描，需逐个打开确认。
+6. **未识别凭据**：未匹配规则的口令、Cookie、会话、二维码、配置片段。
+7. **业务数据与代码**：真实业务数据、数据库连接、内部接口、硬编码 AppID/租户 ID。
+
+### 脱敏检查范围
+
+`promote` 会扫描规则文件或技能目录内的文本文件（含二进制文件时跳过并列入人工确认清单），以下为阻断项，命中即不能 `--apply`：
+
+- 盘符绝对路径、UNC 网络路径
+- 邮箱地址、中国大陆手机号
+- 主机名（取当前机器档案的 `host`）、当前系统用户名
+- `api_key`、`token`、`password` 等赋值，常见令牌格式和私钥块
+
+IP 地址、疑似 UUID/账号 ID 只提醒，不阻断。邮件、手机号、令牌只显示脱敏后的片段。工具**不会自动改写正文**：路径改成机器档案引用、内部系统名和账号泛化、凭据删除，都需要人工判断，避免自动替换把语义改坏。
+
+`builtin: true` 不会在迁移时自动加上；普通规则和技能进入 `content/` 只是随仓库分发，内置保护只属于工作台自身技能。
+
 ## 编辑现有内容
 
-1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。
+1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、来源（仓库/本机）、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。规则名称带两位编号时命中 `content/rules`，不带编号时命中 `local/rules`。
 2. 修改后用 `content save <rule|skill> <名称> --content-file <路径>` 预演：只按提交正文运行内容校验，不写文件。
 3. 预演通过后，带 `--expected-hash <读取时的哈希>` 与 `--apply` 写入。服务端会复核文件未被其他程序改动，写后再次校验并重建 `dist/`；任一步失败恢复原文件与构建。
-4. 只支持现有规则文件和技能的 `SKILL.md`；不支持删除、改名、迁移或编辑机器档案。内置技能不能去掉 `builtin: true`。
+4. 只支持现有规则文件（`content/rules` 与 `local/rules`）和两类来源技能的 `SKILL.md`；不支持删除、改名或编辑机器档案。来源迁移用 `content promote`，编辑接口不直接搬文件。内置技能不能去掉 `builtin: true`。
 5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。
+
+## 启用与停用内容
+
+- 状态写在文件 frontmatter 的 `status` 字段：`active` 正常生效，`deprecated` 停用；没有该字段视为 `active`。只有 `content status <rule|skill> <名称> --status active|deprecated` 修改状态，`content save` 不负责状态。
+- 默认只预演，`--apply` 需带 `content read` 返回的完整哈希；文件在读取后变化会拒绝写入。状态与当前一致且索引无需调整时直接返回 `unchanged`。
+- 技能停用后不再进入入口的技能索引，也不再创建 junction；上次部署留下的工作台 junction 会在 `deploy` 预演中列为“将移除”，确认后删除。用户自建目录与指向别处的链接不动。
+- 规则停用会同时从 `00-index.md` 的阅读顺序与文件职责移除，重新启用时按原文件名与标题补回；`00-index.md` 自身不能停用，内置技能 `aiwb` 不能停用，停用状态会写入文件但校验会阻止。
+- 停用不会删除文件，正文与历史保留在仓库，随时可以重新启用；`content list`、`content read` 与 GUI 列表会标出“已停用”。
+- GUI 内容页选中规则或技能后有“停用/启用”按钮：先预演状态变更，勾选确认后写入并重建构建；有未保存的正文修改时先保存或放弃。
 
 ## 资料与脚本存放
 
@@ -193,14 +250,15 @@ node scripts/install-global.mjs --apply
 
 - `scan [--root <项目父级>]` 列出机器档案“项目父级”下的 git 仓库和“项目清单”中的项目，报告挂载状态；只读，不写项目或状态文件。
 - 扫描列表的“Git 仓库”表示项目自身是否为 git 工作区，“入口跟踪”表示入口文件是否在 git 索引中，“本地忽略”表示 `.git/info/exclude` 是否含入口行；非 git 项目不做入口跟踪判断。该忽略只在本机生效，不会提交，也不改 `.gitignore`。
-- `attach <项目路径> [--mode auto|local|append]` 默认只预演，`--apply` 才写入；不带 `--mode` 时按 `auto`。
-- 三种方式：`auto` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`，`append` 也写 `AGENTS.md` 但允许已跟踪文件。`auto` 与 `local` 遇到已跟踪入口会阻止，避免改动版本库内容；`local` 只有明确读取 `AGENTS.local.md` 的工具会生效，`append` 的改动会进入 git 变更，由用户决定是否提交。
+- `attach <项目路径> [--mode auto|local|append|none]` 默认只预演，`--apply` 才写入；不带 `--mode` 时按 `auto`。
+- 四种方式：`auto` 写 `AGENTS.md`，`local` 写 `AGENTS.local.md`，`append` 也写 `AGENTS.md` 但允许已跟踪文件，`none` 不写任何入口文件、只在记录里标记“有意不约束”。`auto` 与 `local` 遇到已跟踪入口会阻止，避免改动版本库内容；`local` 只有明确读取 `AGENTS.local.md` 的工具会生效，`append` 的改动会进入 git 变更，由用户决定是否提交。`none` 适合创作型、探索型项目：扫描时显示“有意不约束”，避免被当成漏挂；已挂载项目要改为 `none` 先 `detach`。
 - 已挂载项目改用写另一个文件的模式时，先 `detach` 再 `attach`；`attach` 不会自动迁移或清理旧入口。`auto` 与 `append` 都写 `AGENTS.md`，可直接切换。
+- `none` 记录不写入口、不备份、不改 exclude；若入口里意外存在工作台块，`attach --mode none` 会阻止并要求先 `detach`。
 - 入口写入带标记的工作台块，块内指向当前 `dist/ENTRY.md`；文件不存在时新建，已有工作台块时替换，块标记异常时只报告。
 - 未跟踪入口且项目是 git 仓库时，把入口相对路径加入 `.git/info/exclude`；`.git` 为文件（工作树或子模块）时需人工处理，不自动改 exclude。
 - 写入前备份到 `state/project-backups/project-<哈希>/<时间戳>/`，与工具入口备份分开；写入使用部署锁并做写后校验，失败回滚。
 - `detach <项目路径>` 默认只预演，`--apply` 才移除工作台块；工作台创建且块外无内容时删除整个文件。缺记录或块哈希不一致时阻止，确认后加 `--force`；`--force` 只移除块，不删除文件。
-- 状态记录在 `state/deploy-state.json` 的 `projects` 下，含方式、文件、动作、块哈希与 exclude 标记；`doctor` 检查缺失、漂移、块异常和 exclude 缺失。
+- 状态记录在 `state/deploy-state.json` 的 `projects` 下，含方式、文件、动作、块哈希与 exclude 标记（`none` 记录没有文件与块哈希）；`doctor` 检查缺失、漂移、块异常和 exclude 缺失，`none` 记录只检查目录是否存在与入口里是否意外出现工作台块。
 - GUI 项目页只扫描机器档案范围内的候选，点每行“操作”打开弹层，选择方式、预演并勾选确认后才能挂载或取消挂载；不接受自定义扫描根目录。
 
 ## 冲突合并

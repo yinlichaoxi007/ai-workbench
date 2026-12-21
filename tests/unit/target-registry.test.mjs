@@ -89,20 +89,29 @@ function customTool(root, overrides = {}) {
 test('加载全部目标并展开 home 路径', () => {
   const tools = loadTargets(repoRoot);
 
-  assert.equal(tools.length, BUILTIN_COUNT);
+  const builtIn = tools.filter((tool) => !tool.custom);
+  assert.equal(builtIn.length, BUILTIN_COUNT);
   assert.deepEqual(
-    tools.map((tool) => tool.id),
+    builtIn.map((tool) => tool.id),
     [
       'qoder-cn',
       'trae-cn',
       'codebuddy',
       'qwenwork-cn',
       'workbuddy',
+      'deepseek-harness',
       'doubao-work',
       'claude-code',
       'codex'
     ]
   );
+
+  const deepseekHarness = tools.find((tool) => tool.id === 'deepseek-harness');
+  assert.equal(deepseekHarness.enabled, true);
+  assert.equal(deepseekHarness.entry.strategy, 'block-append');
+  assert.equal(deepseekHarness.entry.format, 'markdown');
+  assert.match(deepseekHarness.entryPath, /\.dsh[\\/]AGENTS\.md$/);
+  assert.match(deepseekHarness.skillsDir, /\.dsh[\\/]skills$/);
 
   const qoder = tools.find((tool) => tool.id === 'qoder-cn');
   assert.equal(qoder.enabled, true);
@@ -111,7 +120,7 @@ test('加载全部目标并展开 home 路径', () => {
   assert.match(qoder.entryPath, /\.qoder-cn[\\/]AGENTS\.md$/);
 });
 
-test('skills-only 目标不解析入口，技能目录按配置根展开', (t) => {
+test('skills-only 目标用配置根引导文件代替入口，技能目录按配置根展开', (t) => {
   const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-doubao-'));
   t.after(() => fs.rmSync(configRoot, { recursive: true, force: true }));
   const root = makeSandbox(t, {}, { tools: { 'doubao-work': { configRoot } } });
@@ -120,9 +129,11 @@ test('skills-only 目标不解析入口，技能目录按配置根展开', (t) =
 
   assert.ok(doubao);
   assert.equal(doubao.entry.strategy, 'skills-only');
-  assert.equal(doubao.entryPath, null);
-  assert.equal(doubao.entryPrimaryPath, null);
-  assert.equal(doubao.entryPathSource, 'none');
+  assert.equal(doubao.entry.profileMode, 'skills-only');
+  assert.equal(doubao.entryPathSource, 'profile');
+  assert.equal(doubao.bootstrapPath, path.join(configRoot, '.aiwb', 'profile.md'));
+  assert.equal(doubao.entryPath, doubao.bootstrapPath);
+  assert.equal(doubao.entryPrimaryPath, doubao.bootstrapPath);
   assert.equal(doubao.entryExists, false);
   assert.equal(doubao.usingFallback, false);
   assert.equal(
@@ -150,6 +161,26 @@ test('skills-only 拒绝入口路径与缺少技能目录', (t) => {
   assert.throws(
     () => loadTargets(root, { hostname: HOST }),
     /使用 skills-only 时必须登记 skillsDir/
+  );
+});
+
+test('skills-only 目标拒绝覆盖 entryPath，配置根覆盖后技能路径同步', (t) => {
+  const configRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-doubao-override-'));
+  t.after(() => fs.rmSync(configRoot, { recursive: true, force: true }));
+  const root = makeSandbox(t, {}, { tools: { 'doubao-work': { configRoot } } });
+  const tools = loadTargets(root, { hostname: HOST });
+  const doubao = tools.find((tool) => tool.id === 'doubao-work');
+  assert.equal(
+    path.resolve(doubao.skillsDir),
+    path.join(configRoot, '.user_skills')
+  );
+
+  const blockedRoot = makeSandbox(t, {}, {
+    tools: { 'doubao-work': { configRoot, entryPath: path.join(configRoot, 'AGENTS.md') } }
+  });
+  assert.throws(
+    () => loadTargets(blockedRoot, { hostname: HOST }),
+    /不能覆盖 entryPath/
   );
 });
 

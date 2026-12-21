@@ -154,6 +154,7 @@ test('GUI 无可执行内容时相关按钮初始禁用', machineSkip, async (t)
   assert.match(html, /id="content-validate" class="primary" disabled/);
   assert.match(html, /id="content-save" class="danger" disabled/);
   assert.match(html, /id="content-new-create" type="submit" class="danger" disabled/);
+  assert.match(html, /id="content-new-local" checked/);
 
   const js = await fetch(`http://127.0.0.1:${server.port}/app.js`);
   const script = await js.text();
@@ -161,6 +162,7 @@ test('GUI 无可执行内容时相关按钮初始禁用', machineSkip, async (t)
   assert.match(script, /function syncSettingsActions\(\)/);
   assert.match(script, /#backup-prune'\)\.disabled = result\.backups\.length === 0/);
   assert.match(script, /function syncContentSave\(\)/);
+  assert.match(script, /#content-new-local'\)\.checked = true/);
 });
 
 test('GUI 只开放只读动作，写入必须显式确认', machineSkip, async (t) => {
@@ -169,21 +171,21 @@ test('GUI 只开放只读动作，写入必须显式确认', machineSkip, async 
   const status = await call(server, 'status');
   assert.equal(status.status, 200);
   assert.equal(status.data.ok, true);
-  assert.equal(status.data.result.targets.length, toolCount);
+  assert.equal(status.data.result.targets.filter((target) => !target.custom).length, toolCount);
 
   const detect = await call(server, 'detect');
   assert.equal(detect.status, 200);
-  assert.equal(detect.data.result.tools.length, toolCount);
+  assert.equal(detect.data.result.tools.filter((tool) => !tool.custom).length, toolCount);
 
   const preview = await call(server, 'deploy', { dryRun: true });
   assert.equal(preview.status, 200);
   assert.equal(preview.data.result.dryRun, true);
-  assert.equal(preview.data.result.targets.length, toolCount);
+  assert.equal(preview.data.result.targets.filter((target) => !target.custom).length, toolCount);
   const guiSkillNames = preview.data.result.skills.skills.map((skill) => skill.name);
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(guiSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(preview.data.result.skills.tools.length, toolCount);
+  assert.equal(preview.data.result.skills.tools.filter((tool) => !tool.custom).length, toolCount);
 
   const check = await call(server, 'build', { check: true });
   assert.equal(check.status, 200);
@@ -228,7 +230,7 @@ test('GUI 主动备份写本地，未确认时拒绝', machineSkip, async (t) =>
   assert.equal(created.status, 200);
   assert.equal(created.data.result.subcommand, 'create');
   assert.equal(created.data.result.summary.created, 1);
-  assert.equal(created.data.result.summary.missing, 6);
+  assert.equal(created.data.result.summary.missing, 7);
   assert.equal(created.data.result.summary.failed, 0);
 
   const qoder = created.data.result.tools.find((tool) => tool.id === 'qoder-cn');
@@ -1104,6 +1106,50 @@ test('GUI 内容页新建规则与技能在确认后创建并重建构建', mach
   assert.equal(lint.data.result.ok, true);
 });
 
+test('GUI 内容页新建本机规则后不进索引并进入入口', machineSkip, async (t) => {
+  const sandbox = makeSandbox(t);
+  const server = await startRepo(t, sandbox.repo);
+
+  const preview = await call(server, 'content', {
+    positionals: ['new-rule', 'gui-local'],
+    title: 'GUI 本机规则',
+    local: true,
+    dryRun: true
+  });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.result.file, 'local/rules/gui-local.md');
+  assert.equal(preview.data.result.indexFile, null);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'gui-local.md')), false);
+
+  const created = await call(server, 'content', {
+    positionals: ['new-rule', 'gui-local'],
+    title: 'GUI 本机规则',
+    local: true,
+    build: true
+  }, true);
+  assert.equal(created.status, 200);
+  assert.equal(created.data.result.scope, 'local');
+  assert.equal(created.data.result.build.rebuilt, true);
+  assert.equal(
+    fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'gui-local.md')),
+    true
+  );
+  assert.equal(
+    fs.readFileSync(path.join(sandbox.repo, 'content', 'rules', '00-index.md'), 'utf8')
+      .includes('gui-local'),
+    false
+  );
+  assert.match(
+    fs.readFileSync(path.join(sandbox.repo, 'dist', 'ENTRY.md'), 'utf8'),
+    /`local\/rules\/gui-local\.md`：GUI 本机规则/
+  );
+
+  const after = await call(server, 'content', { positionals: ['list'] });
+  const rule = after.data.result.rules.find((entry) => entry.name === 'gui-local');
+  assert.equal(rule.scope, 'local');
+  assert.equal(rule.tracked, false);
+});
+
 test('GUI 内容接口拒绝非法子命令、任意文件与缺参', machineSkip, async (t) => {
   const sandbox = makeSandbox(t);
   const server = await startRepo(t, sandbox.repo);
@@ -1111,6 +1157,12 @@ test('GUI 内容接口拒绝非法子命令、任意文件与缺参', machineSki
   const unknown = await call(server, 'content', { positionals: ['remove', 'rule', '01-communication'] });
   assert.equal(unknown.status, 400);
   assert.match(unknown.data.error, /content/);
+
+  const promote = await call(server, 'content', {
+    positionals: ['promote', 'rule', '01-communication']
+  }, true);
+  assert.equal(promote.status, 400);
+  assert.match(promote.data.error, /content/);
 
   const contentFile = await call(server, 'content', {
     positionals: ['save', 'rule', '01-communication'],

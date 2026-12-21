@@ -156,17 +156,22 @@ export const actions = [
   {
     id: 'attach',
     title: '挂载项目入口',
-    description: '向项目根写入工作台指针块，并按需加入 .git/info/exclude；默认预演',
+    description: '向项目根写入工作台指针块，按需加入 .git/info/exclude，或记录为有意不约束；默认预演',
     cli: {
       command: 'attach',
       options: ['--mode', '--apply', '--dry-run', '--json'],
-      usage: 'aiwb attach <项目路径> [--mode auto|local|append] [--apply]'
+      usage: 'aiwb attach <项目路径> [--mode auto|local|append|none] [--apply]'
     },
     gui: {
       page: 'projects',
       form: [
         { name: 'path', type: 'text', label: '项目路径' },
-        { name: 'mode', type: 'select', label: '挂载方式', options: ['auto', 'local', 'append'] },
+        {
+          name: 'mode',
+          type: 'select',
+          label: '挂载方式',
+          options: ['auto', 'local', 'append', 'none']
+        },
         { name: 'apply', type: 'boolean', label: '执行写入（建议先预演）' }
       ],
       confirm: true
@@ -200,7 +205,8 @@ export const actions = [
   {
     id: 'content',
     title: '内容维护',
-    description: '查看、校验并编辑规则与技能，生成新内容后重建构建',
+    description:
+      '查看、校验并编辑规则与技能，切换启用/停用状态，生成本机或仓库内容，把本机内容迁移到仓库后重建构建；规则与技能都分仓库和本机两类来源',
     cli: {
       command: 'content',
       options: [
@@ -210,12 +216,14 @@ export const actions = [
         '--build',
         '--title',
         '--description',
+        '--status',
         '--local',
+        '--confirm-manual',
         '--content-file',
         '--expected-hash'
       ],
       usage:
-        'aiwb content <lint|list|read|save|new-rule|new-skill> [类型] [名称] [--content-file <路径>] [--local] [--apply] [--build]'
+        'aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply --confirm-manual] [--build]'
     },
     gui: {
       page: 'content',
@@ -224,13 +232,14 @@ export const actions = [
           name: 'subcommand',
           type: 'select',
           label: '操作',
-          options: ['lint', 'list', 'read', 'save', 'new-rule', 'new-skill']
+          options: ['lint', 'list', 'read', 'save', 'status', 'new-rule', 'new-skill']
         },
         { name: 'name', type: 'text', label: '规则或技能名称' },
         { name: 'title', type: 'text', label: '标题' },
         { name: 'description', type: 'text', label: '技能触发场景' },
-        { name: 'local', type: 'boolean', label: '建到本机技能目录（local/skills，不进仓库）' },
-        { name: 'apply', type: 'boolean', label: '保存内容' },
+        { name: 'status', type: 'select', label: '状态', options: ['active', 'deprecated'] },
+        { name: 'local', type: 'boolean', label: '建到本机目录（local/rules 或 local/skills，不进仓库）' },
+        { name: 'apply', type: 'boolean', label: '保存内容或写入状态' },
         { name: 'build', type: 'boolean', label: '写入后重建构建' }
       ],
       confirm: true

@@ -1,10 +1,10 @@
 # AI 工作台：多 AI 工具通用规则与技能分发 —— 设计与落地要点
 
-- 文档版本：v0.20（豆包工作 skills-only 接入）
-- 日期：2026-11-28
+- 文档版本：v0.22（skills-only 部署目标与豆包工作接入）
+- 日期：2026-12-21
 - 真源仓库：`<仓库路径>`
 - 适用机器：<主机名>（Windows 10 x64）
-- 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、豆包工作技能接入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN 与 WorkBuddy 执行过 apply**
+- 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、规则与技能启用/停用、本机规则与技能来源、内容迁移、`attach --mode none`、skills-only 部署目标与豆包工作技能接入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN、WorkBuddy 与 DeepSeek Harness 执行过 apply**
 
 结论强度标注：
 
@@ -16,13 +16,31 @@
 | `[待确认]` | 需要用户拍板 |
 | `[不做]` | 明确排除 |
 
-## v0.20 豆包工作 skills-only 接入（2026-11-28）
+## v0.22 skills-only 部署目标与豆包工作接入（2026-11-28 初版，2026-12-21 合并定稿）
 
-- 豆包工作 2.38.17 没有用户级文件入口：客户端对话框文案写明“在主要工作目录里查找 `AGENTS.md`、`config.toml` 和技能文件”，任务参数里的 `workspace` 就是主要工作目录，`readAgentsMd({ projectDir })` 只读该目录 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`（`/alice/generaltask/memory/get_agentsmd`、`/set_agentsmd`），上限 1 万字符并做安全审核，作用于该账号下所有工作模式任务。它是服务端账号记忆，不是本地 `MEMORY.md`，因此不能像 WorkBuddy 那样按本地文件做 `memory-block` 注入；工作台不写，也不把它算作可部署入口。因此不为它伪造用户级 `AGENTS.md`，规则正确路径是项目挂载：`attach` 在项目根写 `AGENTS.md`，进入该项目时由客户端加载。
+- 豆包工作 2.38.17 没有用户级文件入口：客户端对话框文案写明“在主要工作目录里查找 `AGENTS.md`、`config.toml` 和技能文件”，任务参数里的 `workspace` 就是主要工作目录，`readAgentsMd({ projectDir })` 只读该目录 `[实测]`。应用内另有账号级「个性化 / 工作任务偏好指令」，即账号级 `AGENTS.md`：客户端走 `flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`（`/alice/generaltask/memory/get_agentsmd`、`/set_agentsmd`），上限 1 万字符并做安全审核，作用于该账号下所有工作模式任务。它是服务端账号记忆，不是本地 `MEMORY.md`，因此不能像 WorkBuddy 那样按本地文件做 `memory-block` 注入；工作台默认不读、不写，也不把它算作可部署入口。因此不为它伪造用户级 `AGENTS.md`，规则正确路径是项目挂载：`attach` 在项目根写 `AGENTS.md`，进入该项目时由客户端加载。
 - 目标注册表新增 `doubao-work`，`entry.strategy: "skills-only"`：不解析、不写入用户级入口，只登记技能目录 `.user_skills`。配置根为 `~/AppData/Local/DoubaoWork/User Data/Default/.doubaowork/agent_mode/workspace`（默认 LOCALAPPDATA 位置；非默认位置用 `tools.doubao-work.configRoot` 覆盖），本地用户技能目录 `.user_skills` 已被客户端扫描（日志 `getLocalSkillsByWorkspace` 在无工作区时返回 1 个本地技能目录）`[实测]`；junction 加载 `[待实测]`。部署在配置根 `.aiwb/profile.md` 写本机引导文件，只含仓库、机器档案、全局工作台三个路径指针，技能先读它再读全局入口；不复制机器档案正文，不依赖豆包账号级设置。内置 `.skills` 由客户端管理，不写入。
-- 新增 `entry.strategy: "skills-only"` 的注册表语义：`entry.path` 可选且禁止配置，`entry.accountDir` 禁止；必须登记 `skillsDir`；`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。`deploy` 预演记为 `skills-only` 并单列本机引导文件动作，状态单列“仅技能”，`summary.skillsOnly` 一并输出；`merge` 与 `backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 移除技能 junction、本机引导文件与部署记录。
+- 新增 `entry.strategy: "skills-only"` 的注册表与自定义工具语义：`entry.path` 可选且禁止配置，`entry.accountDir` 禁止；必须登记 `skillsDir`；`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。引导文件固定在配置根 `.aiwb/profile.md`，`deploy` 预演记为 `create-profile` / `update-profile`，已存在但无部署记录或与记录不一致时按需人工处理，不覆盖；状态与体检按仅技能核对引导文件，`merge` 与 `backup restore` 明确拒绝，`backup create` 记为无需备份，`uninstall` 移除技能 junction、本机引导文件与部署记录。
 - 版本探测读安装目录 `app/manifest.json` 的 `version`；安装目录不在默认位置时，通过机器档案 `env.AIWB_DOUBAO_WORK_HOME` 指向安装根 `[实测]`。
-- 测试新增 skills-only 解析、入口路径拒绝、缺少技能目录拒绝、本机引导文件创建/幂等/冲突保护/卸载清理，并把集成测试的目标数量改为从注册表推导，避免以后新增工具再改写死数字。
+- 账号级、服务端存储或云同步的数据默认不纳入工作台支持、读取、写入、备份和诊断范围（见 `02-workflow.md` 与 `04-storage.md`）；确需接入须用户点名并完成两次确认。
+- 测试覆盖 skills-only 解析、入口路径拒绝、缺少技能目录拒绝、本机引导文件创建/幂等/冲突保护/卸载清理、自定义工具 skills-only，以及集成测试中的引导文件部署与卸载；目标数量从注册表推导，避免以后新增工具再改写死数字。
+
+## v0.21 规则与技能的启用/停用状态（2026-12-03）
+
+- 内容新增 `status: active|deprecated`（缺省 `active`），写在文件 frontmatter；只有 `content status` 改状态，`content save` 不负责状态，避免编辑正文时顺手改错。
+- 技能停用后不再进入入口的技能索引、不再部署 junction；`deploy` 预演会把上次留下的工作台 junction 列为 `remove-junction`，确认后删除，用户自建目录与指向别处的链接不动。`content-checks` 允许停用、阻止内置技能 `aiwb` 停用。
+- 规则停用会同步从 `00-index.md` 的阅读顺序与文件职责移除，重新启用按文件名与标题补回；停用规则不再要求索引登记，`00-index.md` 自身不能停用。
+- 写入链路与 `content save` 一致：默认预演，`--apply` 必须带读取时的 SHA-256，写前复核、写后校验、重建构建，失败同时恢复规则文件与索引。状态与当前一致且索引无需调整时返回 `unchanged`。
+- `content list` / `content read` 与 GUI 列表标出“已停用”；GUI 内容页提供“停用/启用”按钮，同样先预演、勾选确认后写入。
+- 测试覆盖 frontmatter 读写与恢复、状态变更、索引同步、内置技能保护、哈希阻止、CLI 预览/写入、GUI 接口校验与技能 junction 移除。
+
+## v0.20 项目挂载的不约束模式（2026-12-03）
+
+- `attach --mode none` 不写任何入口文件，只在 `state/deploy-state.json` 的 `projects` 里记录 `mode: none`，扫描显示“有意不约束”，与真正漏挂的“未挂载”区分。适合创作型、探索型项目：默认挂载会先把公司规范塞进去，这类项目恰好不该被约束。
+- 该模式与工具无关，只作用于单个项目；已通过 `auto`/`local`/`append` 挂载的项目要改为 `none`，先 `detach` 再记录，避免把已有块留在原地又宣称不约束。
+- `none` 记录没有入口文件、块哈希与 exclude 行；`attach --mode none` 会检查 `AGENTS.md` / `AGENTS.local.md` 是否意外存在工作台块或块标记异常，有则阻止并要求先 `detach`。
+- `detach` 对 `none` 记录只清除记录，不读写项目文件；`scan` 新增“有意不约束”与“有块但记录为不约束”两种状态，`doctor` 只检查目录是否存在与上述意外块。
+- 测试覆盖 none 记录、重复记录无需变更、已挂载项目阻止、目录缺失、意外块阻止、detach 清除记录与 scan/doctor 状态。
 
 ## v0.19 WorkBuddy 账号级记忆路径（2026-11-03）
 
@@ -268,6 +286,7 @@
 | CodeBuddy CN | `~/.codebuddy` | `~/.codebuddy/rules/*.mdc` | `~/.codebuddy/skills/`（待验证） | 规则目录 `[实测]`；2026-10-26 复查 skills 目录不存在 |
 | QwenWork CN | `~/.qwenworkcn` | `~/.qwenworkcn/awareness/main/AGENTS.md` | `~/.qwenworkcn/skills/` | 包内加载路径与初始化模板确认 `[实测]`；配置根下的 `AGENTS.md`、`rules.md` 不自动加载；技能目录 `[实测]`；加载待新会话实测 |
 | WorkBuddy | `~/.workbuddy` | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md`（快照失效回落设备根 `~/.workbuddy/MEMORY.md`，此时工作台不写入；带标记区块 + 拆分文件） | `~/.workbuddy/skills/` | 用户级实际注入账号目录 `MEMORY.md` `[实测]`；账号目录按 `storage/skeleton/account-snapshot.json` 动态解析；工作台只写带标记区块，正文超预算时放 `memory/ai-workbench-global-rules.md`；项目级接受 `AGENTS.md` `[实测]`；技能目录 `[实测]` |
+| DeepSeek Harness | `~/.dsh` | `~/.dsh/AGENTS.md` | `~/.dsh/skills/` | 入口与技能根来自 `dsh-agent-instructions`、`dsh-skill-filesystem` 包文档 `[文档]`；2026-12-17 工作台块与技能 junction 已在本机部署 `[实测]`；加载与技能识别待新会话实测 |
 | Claude Code | `~/.claude` | `~/.claude/CLAUDE.md` | `~/.claude/skills/` | 配置根存在但 CLI 未安装 `[实测]`；预留未启用；路径 `[文档]` |
 | Codex CLI | `~/.codex` | `~/.codex/AGENTS.md` | `~/.codex/skills/` | 未安装 `[实测]`；路径 `[文档]` |
 | Lingma（旧） | `~/.lingma` | 无可靠全局入口 | — | `[不做]` |
@@ -341,6 +360,7 @@
 | CodeBuddy | `~/.codebuddy/rules/*.mdc` | `.mdc` 格式 `[文档]` + 目录 `[实测]` |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` 带标记区块（快照失效回落设备根） | 用户级实际注入账号目录 `MEMORY.md` `[实测]`；工作台注入带标记区块，正文超预算时放拆分文件；项目级接受 AGENTS.md `[实测]`；技能目录 `[实测]` |
 | QwenWork | `~/.qwenworkcn/awareness/main/AGENTS.md` | 启动时加载该入口，包内路径与初始化模板已确认 `[实测]`；配置根下的 AGENTS.md/rules.md 不自动加载；技能目录 `[实测]` |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | `dsh-agent-instructions` 首次请求加载用户全局 `$DSH_HOME/AGENTS.md` `[文档]`；2026-12-17 工作台块与技能 junction 已部署 `[实测]`；加载待新会话实测 |
 | Claude Code | `~/.claude/CLAUDE.md` | 是否原生读 AGENTS.md 随版本变化，未安装无法实测 `[文档]` |
 
 - 把 `AGENTS.md` 放在 `C:\Users\<用户>\AGENTS.md`，上述工具不会自动把它当全局配置加载 `[文档]`；本机该文件也不存在 `[实测]`。
@@ -670,6 +690,7 @@ dist/ENTRY.md + dist/manifest.json
 | CodeBuddy | `~/.codebuddy/rules/00-ai-workbench.mdc` | MDC + frontmatter | 新增独立文件；同名才合并 | `[待实测]` |
 | QwenWork | `~/.qwenworkcn/awareness/main/AGENTS.md` | Markdown | 新建；已有则追加块 | 路径 `[实测]`；加载 `[待实测]` |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md` + `~/.workbuddy/memory/ai-workbench-global-rules.md`（快照失效时解析回落设备根，但不写入） | Markdown（无 BOM、LF） | 在账号记忆文件顶部写入带标记区块；超预算时只留钩子，正文放拆分文件；项目级 `AGENTS.md` 仍经项目挂载写入 | 账号路径与注入机制 `[实测]`；加载待新会话复述验证 |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | Markdown | 新建；已有则追加块 | 路径来自包文档 `[文档]`；工作台块与技能 junction 已于 2026-12-17 部署 `[实测]`；加载与技能识别 `[待实测]` |
 | Claude Code | `~/.claude/CLAUDE.md` | Markdown | 新建；已有则追加块 | 未安装，预留 |
 | Codex | `~/.codex/AGENTS.md` | Markdown | 新建；已有则追加块 | 未安装，预留 |
 
@@ -730,7 +751,7 @@ enabled: true
 ### 5.3 部署流程
 
 1. `detect`：探测已安装工具、配置根、入口是否已存在、有无同名文件。
-2. `build`：读取 `content/rules/*`、`content/templates/*`、`content/skills/*`、`machines/<主机名>.md`，合成 `dist/ENTRY.md` 和 `dist/manifest.json`。
+2. `build`：读取 `content/rules/*`、`content/templates/*`、`content/skills/*`、存在时的 `local/rules/*` 与 `local/skills/*`、`machines/<主机名>.md`，合成 `dist/ENTRY.md` 和 `dist/manifest.json`。
 3. `preview`：逐目标列出动作（新建 / 追加 / 更新块 / 跳过 / 需人工合并）和原因；无 `--tool` 时同时预演全局工作台目录与脚本 junction，并规划各工具的技能 junction。
 4. `lock`：`--apply` 获取 `state/locks/deploy.lock`；已有未超时锁时拒绝，超时锁按陈旧锁接管。
 5. `backup`：全局工作台冲突时不写任何内容；否则安装缺失目录与 junction，逐目标写入前备份到 `state/backups/<工具>/<时间戳>/`，记录 manifest。
@@ -823,7 +844,16 @@ enabled: true
 
 ## 六、内容规划
 
-### 6.1 通用规则（`content/rules/`）
+### 6.1 通用规则（`content/rules/` 与 `local/rules/`）
+
+规则分两类来源：
+
+- `content/rules/`：仓库真源，进版本管理、随仓库分发，文件名带两位编号并登记 `00-index.md` 的阅读顺序与文件职责表。
+- `local/rules/`：本机补充规则，`local/` 整目录被 `.gitignore` 忽略，不进仓库、不分发；不编号、不登记索引，构建时自动列入入口的「本机规则」小节，与仓库规则冲突时以本机规则为准。文件名只允许小写短横线，不能带两位编号前缀，也不能占用 `00-index.md`。
+
+本机规则允许写盘符绝对路径（本来就服务于本机环境），仓库规则仍禁止。没有本机规则时入口不生成该小节，避免给其他用户增加空段落。
+
+本机内容确认通用后用 `aiwb content promote <rule|skill> <名称>` 迁移：默认只预演目标位置、编号/索引变更、脱敏命中与七类人工确认盲区；`--apply --confirm-manual` 仅在逐项确认盲区、脱敏零阻断、目标不存在且内容启用时整目录复制或写入并删除本地副本，失败回滚。缺少确认参数时返回 `manual-review` 且不写文件。脱敏审计覆盖盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌格式与私钥块，只报告不自动改写；命令只提供 CLI，GUI 不开放迁移入口。
 
 | 文件 | 内容 | 主要来源 |
 |---|---|---|
@@ -967,7 +997,7 @@ guiPort: 0
 |---|---|---|
 | `aiwb detect` | 探测工具与路径 | `--json` |
 | `aiwb build` | 合成 `dist/ENTRY.md` | `--check` |
-| `aiwb content` | 校验、列出、读取、编辑内容与生成规则/技能骨架 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `new-rule <slug>` / `new-skill <name> --description "..."` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
+| `aiwb content` | 校验、列出、读取、编辑内容、生成规则/技能骨架与迁移本机内容 | `lint` / `list` / `read <rule\|skill> <名称>` / `save <rule\|skill> <名称> --content-file <路径>` / `promote <rule\|skill> <名称>` / `--confirm-manual` / `new-rule <slug> [--local]` / `new-skill <name> --description "..." [--local]` / `--apply` / `--expected-hash <哈希>` / `--build` / `--dry-run` |
 | `aiwb deploy` | 部署入口 | `--dry-run` / `--apply` / `--tool <id>` |
 | `aiwb status` | 部署状态矩阵 | `--json` |
 | `aiwb doctor` | 健康检查/漂移检测 | `--fix` / `--parity` / `--json` |
@@ -1097,7 +1127,7 @@ guiPort: 0
 
 - 只监听 `127.0.0.1`，默认随机端口，启动时生成一次性 token；页面地址和 API 请求都必须携带 token。
 - 服务端只放行动作白名单和固定参数；`build` 仅允许 `--check`，`backup` 仅允许 `list` / `create` / `prune` / `restore`，`deploy` / `merge` / `content save` / `attach` / `detach` / `settings` 不允许同时出现 apply 与 dryRun。`merge` 与 `content` 都拒绝 `contentFile`，内容只能由页面提交。
-- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md` 与 `content/skills/<名称>/SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
+- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。迁移 `content promote` 只提供 CLI，GUI 不开放，避免在页面上绕过脱敏审计。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
 - `settings` 只接受 `show` / `set` / `unset`；`changes` 必须是键值对象，只允许字符串、数字、布尔值和 `null`，最多 200 项，键名按设置模型校验（含 `customTools.<id>.<字段>`）；`expectedFileHash` 必须是完整 SHA-256。查看设置不接收 `changes` 或 `apply`。
 - `attach` / `detach` 只接受机器档案允许范围内的项目绝对路径（项目父级直接子仓库或项目清单），GUI 的 `scan` 不接收自定义根目录。
 - `diagnose` 只写 `state/diagnostics/`；GUI 仅允许 `zip: true`，不接受 `apply` / `dryRun`，且必须由页面确认。诊断包不读取机器档案正文、环境变量值、规则/技能/入口正文或令牌，但会包含本机绝对路径与主机名，README 中写明发送前需自行复核。
@@ -1236,7 +1266,7 @@ guiPort: 0
 - 改机器路径/项目清单：只改 `machines/<主机名>.md` → 同上；改“全局工作台”后重新运行 `aiwb deploy --apply`（或 `node scripts/install-global.mjs --apply`）。
 - 新增可部署脚本：放 `content/scripts/` → `aiwb deploy --dry-run` 或 `node scripts/install-global.mjs` 预演 → 提交；junction 实时生效，新增文件不需要重新安装。
 - 新增/修改工具入口：改 `adapters/targets.json` 和 `src/core/targets/<tool>.mjs` → 跑集成测试 → `deploy --dry-run` → `deploy --apply`。
-- 新增规则：`aiwb content new-rule <slug>`（自动编号并登记 `00-index.md`）→ 补正文 → `content lint` → build → deploy。
+- 新增规则：`aiwb content new-rule <slug>`（自动编号并登记 `00-index.md`）→ 补正文 → `content lint` → build → deploy；只在本机生效的规则加 `--local`，写到 `local/rules/`，不编号、不登记索引。
 - 新增技能：`aiwb content new-skill <name> --description "触发场景"` → 补正文 → `content lint` → build → deploy（自动更新索引并创建或复用技能 junction）。
 - 删除技能：先确认链接指向本仓库，再从各工具技能目录移除该技能 junction（`uninstall` 只提供整体清理，不按技能删除），然后删 `content/skills/` 目录并重新 `deploy`；内置技能 `aiwb` 不允许删除；不要直接删用户目录里的真实技能。
 - 工具升级后：`aiwb detect` + `doctor`，检查入口路径是否失效。
@@ -1382,6 +1412,8 @@ P1 的写入链路已实现并在临时沙箱通过测试；Trae CN 已完成真
 | 2026-11-03 | 超预算处理 | 超过目标线转钩子；超过注入上限时置顶钩子仍写入并警告，非置顶阻止；不允许手工合并记忆区块 | 钩子置顶才有机会进入注入窗口；长正文留在会被截断的文件里无法维护，应回到 `content/rules/` |
 | 2026-11-03 | WorkBuddy 账号路径 | 从账号快照动态解析 `user-<uid>-<企业或个人>/MEMORY.md`，不硬编码账号标识；快照无效或超过 30 天按应用规则回落设备根，并在预演与状态中提示 | 注入通道按账号隔离；硬编码会随登录账号变化而失效，静默回落则会让用户误以为规则已生效 |
 | 2026-11-03 | 未登录不写设备根 | 快照无效时部署一律按需人工阻止，无论配置根下有无账号目录；设备根只作解析展示 | 登录是使用前提，设备根记忆只在未绑定期间可能被读取，写入会随登录失效；宁可阻止让用户先登录，固定入口走 `entryPath` 覆盖 |
+| 2026-12-08 | 规则来源 | `content/rules` 随仓库分发并登记索引；`local/rules` 只在本机、不编号不登记索引，构建时列入入口本机小节 | 本机差异不污染仓库；命名区分避免与仓库规则重名，冲突时本机优先 |
+| 2026-12-08 | 本机内容迁移 | `content promote` 默认预演，逐项确认七类人工盲区并加 `--confirm-manual`、脱敏零阻断才允许 `--apply`；整目录复制/写规则并删除本地副本，失败回滚；只报告不自动改写，GUI 不开放 | 迁移会改变分发范围，自动改写正文可能破坏语义；页面绕过审计风险高，先只给 CLI |
 
 ---
 

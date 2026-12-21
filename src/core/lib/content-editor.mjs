@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { lintContent } from './content-checks.mjs';
+import { normalizeContentStatus, readContentStatus, withContentStatus } from './content-status.mjs';
 import { buildWorkbench } from './entry-builder.mjs';
 import { parseFrontmatter } from './frontmatter.mjs';
 import { atomicWriteFile } from './fs-safe.mjs';
@@ -8,10 +9,13 @@ import { sha256 } from './hash.mjs';
 import { acquireLock } from './lock.mjs';
 import { recordOperations } from './operation-log.mjs';
 import { toPosixPath } from './paths.mjs';
+import { insertRuleInIndex, removeRuleFromIndex } from './scaffold.mjs';
+import { ruleSourceDirs } from './rule-sources.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
 
 const KIND_LABELS = { rule: '规则', skill: '技能', template: '入口模板' };
 const RULE_NAME_PATTERN = /^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const LOCAL_RULE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** 可编辑的入口模板白名单；路径由白名单拼接，不接受任意文件名。 */
 const TEMPLATE_NAMES = new Set([
@@ -44,17 +48,61 @@ export function listContent(repoRoot) {
       const filePath = path.join(rulesDir, fileName);
       const buffer = fs.readFileSync(filePath);
       const text = decodeUtf8(buffer, filePath);
+      let status = 'active';
+      try {
+        status = readContentStatus(text);
+      } catch {
+        status = 'deprecated';
+      }
       rules.push({
         kind: 'rule',
         name,
+        scope: 'repo',
+        tracked: true,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
+        status,
+        active: status !== 'deprecated',
         fileHash: sha256(buffer),
         isIndex: name === '00-index',
         indexed: name === '00-index' ? true : indexText.includes(fileName)
       });
     }
   }
+
+  const localRulesSource = ruleSourceDirs(repoRoot).find((source) => source.scope === 'local');
+  if (localRulesSource) {
+    for (const fileName of listNames(localRulesSource.dir, 'file')) {
+      const name = fileName.replace(/\.md$/, '');
+      if (!fileName.endsWith('.md') || !LOCAL_RULE_NAME_PATTERN.test(name)) continue;
+      const filePath = path.join(localRulesSource.dir, fileName);
+      const buffer = fs.readFileSync(filePath);
+      const text = decodeUtf8(buffer, filePath);
+      let status = 'active';
+      try {
+        status = readContentStatus(text);
+      } catch {
+        status = 'deprecated';
+      }
+      rules.push({
+        kind: 'rule',
+        name,
+        scope: 'local',
+        tracked: false,
+        file: toPosixPath(path.relative(repoRoot, filePath)),
+        title: firstHeading(text) || name,
+        status,
+        active: status !== 'deprecated',
+        fileHash: sha256(buffer),
+        isIndex: false,
+        indexed: true
+      });
+    }
+  }
+  rules.sort((a, b) => {
+    if (a.scope !== b.scope) return a.scope === 'repo' ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
 
   for (const source of skillSourceDirs(repoRoot)) {
     for (const name of listNames(source.dir, 'directory')) {
@@ -65,6 +113,12 @@ export function listContent(repoRoot) {
       const buffer = fs.readFileSync(filePath);
       const text = decodeUtf8(buffer, filePath);
       const { meta } = parseFrontmatter(text);
+      let status = 'active';
+      try {
+        status = readContentStatus(text);
+      } catch {
+        status = 'deprecated';
+      }
       skills.push({
         kind: 'skill',
         name,
@@ -73,6 +127,8 @@ export function listContent(repoRoot) {
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
         description: String(meta.description ?? '').trim(),
+        status,
+        active: status !== 'deprecated',
         builtin: meta.builtin === true || String(meta.builtin).toLowerCase() === 'true',
         fileHash: sha256(buffer)
       });
@@ -118,13 +174,25 @@ export function readContent(repoRoot, params = {}) {
   const buffer = fs.readFileSync(target.filePath);
   const content = decodeUtf8(buffer, target.filePath);
   const { meta } = target.kind === 'skill' ? parseFrontmatter(content) : { meta: {} };
+  let status = 'active';
+  if (target.kind !== 'template') {
+    try {
+      status = readContentStatus(content);
+    } catch {
+      status = 'deprecated';
+    }
+  }
 
   return {
     kind: target.kind,
     name: target.name,
+    scope: target.scope ?? null,
+    tracked: target.tracked ?? null,
     title: firstHeading(content) || target.name,
     file: toPosixPath(path.relative(repoRoot, target.filePath)),
     content,
+    status,
+    active: status !== 'deprecated',
     fileHash: sha256(buffer),
     isIndex: target.kind === 'rule' && target.name === '00-index',
     builtin: meta.builtin === true || String(meta.builtin).toLowerCase() === 'true'
@@ -266,6 +334,219 @@ export function saveContent(ctx, params = {}) {
   }
 }
 
+/**
+ * 预演或设置规则、技能的启用/停用状态；默认只预演。
+ * 规则停用时从 00-index.md 移除阅读顺序与文件职责；重新启用时补回。
+ * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
+ * @param {{kind?: string, name?: string, status?: string, apply?: boolean, expectedFileHash?: string}} params 参数
+ * @returns {object} 预演或写入结果
+ */
+export function setContentStatus(ctx, params = {}) {
+  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name);
+  if (target.kind === 'template') {
+    throw new Error('入口模板没有启用/停用状态');
+  }
+  if (target.kind === 'rule' && target.name === '00-index') {
+    throw new Error('规则索引 00-index.md 不能停用');
+  }
+
+  const nextStatus = normalizeContentStatus(params.status);
+  const originalBuffer = fs.readFileSync(target.filePath);
+  const originalContent = decodeUtf8(originalBuffer, target.filePath);
+  const fileHash = sha256(originalBuffer);
+  const currentStatus = readContentStatus(originalContent);
+  const expected = normalizeHash(params.expectedFileHash);
+  if (params.expectedFileHash && !expected) {
+    throw new Error('expectedFileHash 必须是完整的 SHA-256 哈希');
+  }
+  if (params.apply === true && !expected) {
+    throw new Error('设置状态前需要提供读取时的文件哈希（--expected-hash）');
+  }
+  if (expected && expected !== fileHash) {
+    return statusBlockedResult(target, {
+      fileHash,
+      contentStatus: currentStatus,
+      reason: '文件在读取后已变化，未修改；请重新加载内容后再操作'
+    });
+  }
+
+  const ruleIndex =
+    target.kind === 'rule' && target.scope === 'repo' ? ruleIndexPaths(ctx.repoRoot) : null;
+  const indexOriginal = ruleIndex ? decodeUtf8(fs.readFileSync(ruleIndex.path), ruleIndex.path) : null;
+  let indexNext = indexOriginal;
+  if (ruleIndex) {
+    const fileName = `${target.name}.md`;
+    const referenced = indexOriginal.includes(fileName);
+    if (nextStatus === 'deprecated' && referenced) {
+      indexNext = removeRuleFromIndex(indexOriginal, fileName).text;
+    }
+    if (nextStatus === 'active' && !referenced) {
+      indexNext = insertRuleInIndex(
+        indexOriginal,
+        fileName,
+        firstHeading(originalContent) || target.name
+      ).text;
+    }
+  }
+  const indexChanged = ruleIndex ? indexNext !== indexOriginal : false;
+
+  const base = baseResult(target, fileHash);
+  if (currentStatus === nextStatus && !indexChanged) {
+    const lint = lintContent(ctx.repoRoot);
+    return {
+      ...base,
+      status: 'unchanged',
+      ok: lint.ok,
+      changed: false,
+      canApply: false,
+      previousStatus: currentStatus,
+      contentStatus: currentStatus,
+      indexFile: ruleIndex?.relativeFile ?? null,
+      indexChanged: false,
+      lint: publicLint(lint),
+      reason: '状态与当前文件一致，索引也无需调整'
+    };
+  }
+
+  const proposed = withContentStatus(originalContent, nextStatus);
+  const overrides = { [base.file]: proposed };
+  if (indexChanged) overrides[ruleIndex.relativeFile] = indexNext;
+  const lint = lintContent(ctx.repoRoot, { overrides });
+  const nextHash = sha256(Buffer.from(proposed, 'utf8'));
+
+  if (params.apply !== true) {
+    return {
+      ...base,
+      status: lint.ok ? 'preview' : 'blocked',
+      ok: lint.ok,
+      changed: true,
+      canApply: lint.ok,
+      previousStatus: currentStatus,
+      contentStatus: nextStatus,
+      nextHash,
+      indexFile: ruleIndex?.relativeFile ?? null,
+      indexChanged,
+      lint: publicLint(lint),
+      reason: lint.ok
+        ? `预演完成：${KIND_LABELS[target.kind]}将改为“${statusLabel(nextStatus)}”，确认后写入并重建构建`
+        : '内容校验未通过，修复后才能修改状态'
+    };
+  }
+
+  const now = ctx.now instanceof Date ? ctx.now : new Date();
+  const lock = acquireLock(ctx.repoRoot, { now });
+
+  try {
+    const currentBuffer = fs.readFileSync(target.filePath);
+    if (sha256(currentBuffer) !== fileHash) {
+      return statusBlockedResult(target, {
+        fileHash: sha256(currentBuffer),
+        contentStatus: currentStatus,
+        reason: '文件在预演后已变化，未修改；请重新加载内容后再操作'
+      });
+    }
+    if (!lint.ok) {
+      return {
+        ...base,
+        status: 'blocked',
+        ok: false,
+        changed: true,
+        canApply: false,
+        previousStatus: currentStatus,
+        contentStatus: nextStatus,
+        nextHash,
+        indexFile: ruleIndex?.relativeFile ?? null,
+        indexChanged,
+        lint: publicLint(lint),
+        reason: '内容校验未通过，未写入；修复后再修改状态'
+      };
+    }
+
+    let build;
+    try {
+      atomicWriteFile(target.filePath, Buffer.from(proposed, 'utf8'));
+      if (indexChanged) {
+        atomicWriteFile(ruleIndex.path, Buffer.from(indexNext, 'utf8'));
+      }
+      if (sha256(fs.readFileSync(target.filePath)) !== nextHash) {
+        throw new Error('写后哈希与提交内容不一致');
+      }
+      const diskLint = lintContent(ctx.repoRoot);
+      if (!diskLint.ok) {
+        throw new Error(`写后校验未通过：${diskLint.errors.map(formatIssue).join('；')}`);
+      }
+      build = summarizeBuild(
+        buildWorkbench(ctx.repoRoot, { now, hostname: ctx.hostname }),
+        ctx.repoRoot
+      );
+    } catch (error) {
+      restoreFile(target.filePath, originalBuffer);
+      if (indexChanged) {
+        restoreFile(ruleIndex.path, Buffer.from(indexOriginal, 'utf8'));
+      }
+      restoreBuild(ctx.repoRoot, { now, hostname: ctx.hostname });
+      throw new Error(`修改状态失败，已恢复原文件：${error.message}`);
+    }
+
+    const applied = {
+      ...baseResult(target, nextHash),
+      status: 'applied',
+      ok: true,
+      changed: true,
+      canApply: false,
+      previousStatus: currentStatus,
+      contentStatus: nextStatus,
+      previousHash: fileHash,
+      indexFile: ruleIndex?.relativeFile ?? null,
+      indexChanged,
+      lint: publicLint(lint),
+      build,
+      reason: `已把${KIND_LABELS[target.kind]}改为“${statusLabel(nextStatus)}”并重建构建`
+    };
+    applied.log = recordOperations(ctx, [
+      {
+        action: 'content-status',
+        target: toPosixPath(path.relative(ctx.repoRoot, target.filePath)),
+        result: 'applied',
+        detail: {
+          kind: target.kind,
+          name: target.name,
+          status: nextStatus,
+          contentHash: build.contentHash
+        }
+      }
+    ]);
+    return applied;
+  } finally {
+    lock.release();
+  }
+}
+
+function statusBlockedResult(target, { fileHash, contentStatus, reason }) {
+  return {
+    ...baseResult(target, fileHash),
+    status: 'blocked',
+    ok: false,
+    changed: false,
+    canApply: false,
+    previousStatus: contentStatus,
+    contentStatus,
+    reason
+  };
+}
+
+function statusLabel(value) {
+  return value === 'deprecated' ? '已停用' : '启用';
+}
+
+function ruleIndexPaths(repoRoot) {
+  const filePath = path.join(repoRoot, 'content', 'rules', '00-index.md');
+  if (!fs.existsSync(filePath)) {
+    throw new Error('缺少 content/rules/00-index.md，无法同步规则索引');
+  }
+  return { path: filePath, relativeFile: toPosixPath(path.relative(repoRoot, filePath)) };
+}
+
 function resolveContentFile(repoRoot, kind, name) {
   if (!Object.hasOwn(KIND_LABELS, kind)) {
     throw new Error(`内容类型必须是 rule、skill 或 template，收到：${kind ?? '（未指定）'}`);
@@ -273,12 +554,26 @@ function resolveContentFile(repoRoot, kind, name) {
 
   const value = String(name ?? '').trim();
   if (kind === 'rule') {
-    if (!RULE_NAME_PATTERN.test(value)) {
-      throw new Error('规则名称应为“两位编号-小写短横线”，例如 04-storage');
+    if (RULE_NAME_PATTERN.test(value)) {
+      const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
+      if (!fs.existsSync(filePath)) {
+        throw new Error(
+          `找不到规则文件：content/rules/${value}.md；本机规则不带两位编号，名称形如 local-notes`
+        );
+      }
+      return { repoRoot, kind, name: value, scope: 'repo', tracked: true, filePath };
     }
-    const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
-    if (!fs.existsSync(filePath)) throw new Error(`找不到规则文件：content/rules/${value}.md`);
-    return { repoRoot, kind, name: value, filePath };
+
+    if (!LOCAL_RULE_NAME_PATTERN.test(value)) {
+      throw new Error(
+        '规则名称应为“两位编号-小写短横线”（仓库规则）或“小写短横线”（本机规则），例如 04-storage 或 local-notes'
+      );
+    }
+    const filePath = path.join(repoRoot, 'local', 'rules', `${value}.md`);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`找不到规则文件：content/rules/${value}.md 或 local/rules/${value}.md`);
+    }
+    return { repoRoot, kind, name: value, scope: 'local', tracked: false, filePath };
   }
 
   if (kind === 'template') {
@@ -316,6 +611,8 @@ function baseResult(target, fileHash) {
     subcommand: 'save',
     kind: target.kind,
     name: target.name,
+    scope: target.scope ?? null,
+    tracked: target.tracked ?? null,
     label: KIND_LABELS[target.kind],
     file: toPosixPath(path.relative(target.repoRoot, target.filePath)),
     fileHash

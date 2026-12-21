@@ -56,6 +56,9 @@ export async function run(ctx, params = {}) {
   if (!tool) {
     throw new Error(`未知目标：${toolId}。可选：${tools.map((item) => item.id).join(', ')}`);
   }
+  if (tool.entry.strategy === 'skills-only') {
+    throw new Error('仅技能目标不支持手工合并；修改规则请改 content/rules/ 后重新部署。');
+  }
   assertMergable(tool);
 
   const build = ensureBuild(ctx.repoRoot, { now: ctx.now, hostname: ctx.hostname });

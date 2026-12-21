@@ -7,7 +7,6 @@ import { loadMachine } from '../lib/machine.mjs';
 import { findBlock } from '../lib/merge-engine.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { readState } from '../lib/state.mjs';
-import { inspectSkillProfile } from '../lib/skill-profile.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 
 /**
@@ -113,7 +112,6 @@ function statusForTool(tool, state, manifest, buildError) {
     version: tool.version ?? null,
     detectedVersion: tool.detectedVersion ?? null,
     versionCheck: tool.versionCheck ?? null,
-    skillProfile: tool.entry.strategy === 'skills-only' ? inspectSkillProfile(tool) : null,
     recorded: Boolean(stored),
     deployedContentHash: stored?.contentHash ?? null
   };
@@ -124,22 +122,7 @@ function statusForTool(tool, state, manifest, buildError) {
     return { ...base, state: 'version-blocked', label: versionLabel(tool.versionCheck) };
   }
   if (tool.entry.strategy === 'skills-only') {
-    const profile = base.skillProfile;
-    const label = !profile?.exists
-      ? '仅技能（引导缺失）'
-      : profile.managed
-        ? '仅技能'
-        : '仅技能（引导冲突）';
-    return {
-      ...base,
-      state: 'skills-only',
-      label,
-      reason: !profile?.exists
-        ? '没有用户级文件入口；本机引导文件缺失，运行 aiwb deploy --apply'
-        : profile.managed
-          ? '没有用户级文件入口；规则通过项目挂载，本机引导文件已就位'
-          : '本机引导文件不是工作台生成，将保留原文件'
-    };
+    return statusForSkillsOnly(tool, stored, manifest, buildError);
   }
   if (!fs.existsSync(tool.entryPath)) {
     return stored
@@ -196,6 +179,55 @@ function statusForTool(tool, state, manifest, buildError) {
   return { ...base, state: 'ok', label: '正常' };
 }
 
+function statusForSkillsOnly(tool, stored, manifest, buildError) {
+  const profilePath = tool.bootstrapPath ?? tool.entryPath;
+  const base = {
+    id: tool.id,
+    name: tool.name,
+    custom: tool.custom === true,
+    enabled: tool.enabled,
+    installed: tool.installed,
+    entryPath: profilePath,
+    entryPathSource: 'profile',
+    entryPathProblem: null,
+    strategy: 'skills-only',
+    splitFilePath: null,
+    memoryMode: null,
+    version: tool.version ?? null,
+    detectedVersion: tool.detectedVersion ?? null,
+    versionCheck: tool.versionCheck ?? null,
+    recorded: Boolean(stored),
+    deployedContentHash: stored?.contentHash ?? null,
+    profileMode: 'skills-only'
+  };
+
+  if (!stored) {
+    return fs.existsSync(profilePath)
+      ? { ...base, state: 'unmanaged', label: '引导文件已存在但未部署' }
+      : { ...base, state: 'not-deployed', label: '未部署（仅技能）' };
+  }
+  if (!fs.existsSync(profilePath)) {
+    return { ...base, state: 'missing', label: '引导文件缺失' };
+  }
+
+  let currentHash;
+  try {
+    currentHash = sha256(fs.readFileSync(profilePath));
+  } catch (error) {
+    return { ...base, state: 'unreadable', label: `引导文件无法读取：${error.message}` };
+  }
+  if (currentHash !== stored.fileHash) {
+    return { ...base, state: 'drift', label: '引导文件漂移/手改' };
+  }
+  if (buildError) {
+    return { ...base, state: 'build-error', label: '构建清单异常' };
+  }
+  if (manifest?.contentHash && stored.contentHash !== manifest.contentHash) {
+    return { ...base, state: 'stale', label: '待更新' };
+  }
+  return { ...base, state: 'ok', label: '仅技能' };
+}
+
 function versionLabel(check) {
   if (check.status === 'mismatch') return '版本不符';
   if (check.status === 'unknown') return '版本未知';
@@ -212,7 +244,6 @@ function summarize(targets) {
     notInstalled: 0,
     disabled: 0,
     versionBlocked: 0,
-    skillsOnly: 0,
     manual: 0
   };
 
@@ -245,9 +276,6 @@ function summarize(targets) {
         break;
       case 'version-blocked':
         summary.versionBlocked += 1;
-        break;
-      case 'skills-only':
-        summary.skillsOnly += 1;
         break;
       default:
         summary.manual += 1;

@@ -21,6 +21,7 @@ let contentSaved = '';
 let contentValidation = null;
 let contentNewKind = 'rule';
 let pendingContentCreate = null;
+let pendingContentToggle = null;
 let contentReadToken = 0;
 const customRemoved = new Set();
 const CUSTOM_TOOL_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -31,7 +32,6 @@ const ACTION_LABELS = {
   'insert-block': '插入块',
   'update-block': '更新块',
   unchanged: '无变化',
-  'skills-only': '仅技能',
   manual: '需人工',
   'skip-not-installed': '未安装',
   'skip-unsupported': '不接入',
@@ -39,22 +39,10 @@ const ACTION_LABELS = {
   'version-blocked': '版本阻止'
 };
 
-const PROFILE_LABELS = {
-  create: '新建',
-  update: '更新',
-  created: '已创建',
-  updated: '已更新',
-  unchanged: '无变化',
-  conflict: '冲突',
-  blocked: '受阻',
-  failed: '失败'
-};
-
 const APPLY_LABELS = {
   written: '已写入',
   created: '已创建',
   unchanged: '无变化',
-  'skills-only': '仅技能',
   skipped: '已跳过',
   aborted: '未执行',
   failed: '失败'
@@ -94,7 +82,6 @@ const BACKUP_LABELS = {
 const BACKUP_CREATE_LABELS = {
   created: '已创建',
   missing: '无入口',
-  skipped: '无需备份',
   failed: '失败'
 };
 
@@ -152,10 +139,6 @@ function esc(value) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
-}
-
-function entryPathText(value) {
-  return value || '（无用户级文件入口）';
 }
 
 function hashShort(value) {
@@ -492,7 +475,9 @@ function deployTargetLocate(target) {
     return { page: 'settings', settingsTool: target.id, settingsField: 'version' };
   }
   if (target.action === 'manual') {
-    if (target.strategy === 'memory-block') return { anchor: `#deploy-target-${target.id}` };
+    if (target.strategy === 'memory-block' || target.strategy === 'skills-only') {
+      return { anchor: `#deploy-target-${target.id}` };
+    }
     return { page: 'merge', tool: target.id, merge: true, anchor: '#merge-result' };
   }
   return null;
@@ -507,7 +492,7 @@ function statusTargetLocate(target) {
     return { page: 'settings', settingsTool: target.id, settingsField: 'version' };
   }
   if (['drift', 'drift-split'].includes(target.state)) {
-    if (target.strategy === 'memory-block' || !target.strategy) {
+    if (target.strategy === 'memory-block' || target.strategy === 'skills-only' || !target.strategy) {
       return { page: 'deploy', tool: target.id, preview: true, anchor: `#deploy-target-${target.id}` };
     }
     return { page: 'merge', tool: target.id, merge: true, anchor: '#merge-result' };
@@ -573,7 +558,9 @@ function renderGlobal(global) {
 
 function renderSkills(skills, applied) {
   if (!skills) return '<p class="muted">本次未规划技能 junction。</p>';
-  if (skills.skills.length === 0) return '<p class="muted">暂无自建技能。</p>';
+  if (skills.skills.length === 0 && (skills.summary?.remove ?? 0) === 0) {
+    return '<p class="muted">暂无启用的自建技能。</p>';
+  }
 
   const rows = [];
   for (const tool of skills.tools) {
@@ -614,6 +601,7 @@ function renderSkills(skills, applied) {
   const summary = skills.summary;
   const summaryText = [
     `${skills.applied ? '已创建' : '新建'} ${summary.create}`,
+    `移除停用 ${summary.remove ?? 0}`,
     `无变化 ${summary.unchanged}`,
     `冲突 ${summary.conflict}`,
     `跳过 ${summary.skipped}`,
@@ -706,7 +694,6 @@ function renderDeployPlan(result) {
     `插入 ${summary.insert ?? 0}`,
     `更新 ${summary.update}`,
     `无变化 ${summary.unchanged}`,
-    `仅技能 ${summary.skillsOnly ?? 0}`,
     `需人工 ${summary.manual}`,
     `版本阻止 ${summary.versionBlocked ?? 0}`,
     `跳过 ${summary.skipped}`
@@ -718,7 +705,7 @@ function renderDeployPlan(result) {
       esc(target.name),
       esc(actionLabel(target.action)),
       esc(target.reason),
-      `<code>${esc(entryPathText(target.entryPath))}</code>`,
+      `<code>${esc(target.entryPath)}</code>`,
       locateButton(deployTargetLocate(target))
     ]
   }));
@@ -765,7 +752,6 @@ function renderDeployPlan(result) {
       result.skills,
       false
     )}</section>`,
-    renderSkillProfiles(result.targets, false),
     manualHtml
   ].join('');
 }
@@ -779,20 +765,14 @@ function renderDeployApplied(result) {
       esc(actionLabel(target.action)),
       esc(APPLY_LABELS[target.applyStatus] ?? target.applyStatus ?? ''),
       esc(target.reason),
-      `<code>${esc(entryPathText(target.entryPath))}</code>`,
+      `<code>${esc(target.entryPath)}</code>`,
       locateButton(deployTargetLocate(target))
     ]
   }));
 
-  const summary = `写入 ${apply.written ?? 0}，无变化 ${apply.unchanged ?? 0}，仅技能 ${
-    apply.skillsOnly ?? 0
-  }，版本阻止 ${apply.blocked ?? 0}，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}${
-    typeof apply.profileCreated === 'number' || typeof apply.profileUpdated === 'number'
-      ? `；本机引导 新建 ${apply.profileCreated ?? 0}，更新 ${apply.profileUpdated ?? 0}，无变化 ${
-          apply.profileUnchanged ?? 0
-        }`
-      : ''
-  }`;
+  const summary = `写入 ${apply.written ?? 0}，无变化 ${apply.unchanged ?? 0}，版本阻止 ${
+    apply.blocked ?? 0
+  }，跳过 ${apply.skipped ?? 0}，失败 ${apply.failed ?? 0}`;
   const failure = apply.failure
     ? `<p class="notice warn">失败：${esc(apply.failure.name)}：${esc(apply.failure.error)}</p>`
     : '';
@@ -822,34 +802,8 @@ function renderDeployApplied(result) {
     `<section id="deploy-skills"><h2>技能 junction</h2>${renderSkills(
       result.skills,
       true
-    )}</section>`,
-    renderSkillProfiles(result.targets, true)
+    )}</section>`
   ].join('');
-}
-
-function renderSkillProfiles(targets, applied) {
-  const profiles = targets.filter((target) => target.profile);
-  if (profiles.length === 0) return '';
-
-  const rows = profiles.map((target) => {
-    const status = applied
-      ? target.profile.applyStatus ?? target.profile.action
-      : target.profile.action;
-    return {
-      id: `deploy-profile-${target.id}`,
-      cells: [
-        esc(target.name),
-        esc(PROFILE_LABELS[status] ?? status ?? ''),
-        `<code>${esc(target.profile.path)}</code>`,
-        esc(target.profile.reason ?? '')
-      ]
-    };
-  });
-
-  return `<section id="deploy-profiles"><h2>本机引导文件</h2><div class="table-wrap">${table(
-    ['工具', '动作', '路径', '说明'],
-    rows
-  )}</div></section>`;
 }
 
 function renderBackupList(result) {
@@ -887,7 +841,7 @@ function renderBackupCreate(result) {
   const rows = result.tools.map((tool) => [
     esc(tool.name),
     esc(BACKUP_CREATE_LABELS[tool.status] ?? tool.status),
-    `<code>${esc(entryPathText(tool.entryPath))}</code>`,
+    `<code>${esc(tool.entryPath)}</code>`,
     tool.backup ? `<code>${esc(tool.backup)}</code>` : '—',
     esc(tool.reason ?? '')
   ]);
@@ -955,6 +909,7 @@ function renderBackupResult(result) {
 
 function mergeStrategyLabel(strategy) {
   if (strategy === 'memory-block') return '记忆注入（memory-block）';
+  if (strategy === 'skills-only') return '仅技能（skills-only）';
   return strategy === 'separate-file' ? '独立文件（separate-file）' : '追加块（block-append）';
 }
 
@@ -1380,7 +1335,9 @@ const PROJECT_MODE_HINTS = {
   local:
     'local 写 AGENTS.local.md：入口未跟踪时创建、追加或更新工作台块，并把入口加入本机 .git/info/exclude；不改已跟踪的 AGENTS.md。若 AGENTS.local.md 自身已被跟踪，同样阻止写入。只有明确读取该文件的工具会生效（Qoder 支持，其他工具不一定），需要跨工具注入时用 append。',
   append:
-    'append 写 AGENTS.md：即使入口已被 git 跟踪也允许创建、追加或更新工作台块；改动会出现在 git 变更中，需要你决定是否提交。append 只放开跟踪限制，不会覆盖已被手改的块。'
+    'append 写 AGENTS.md：即使入口已被 git 跟踪也允许创建、追加或更新工作台块；改动会出现在 git 变更中，需要你决定是否提交。append 只放开跟踪限制，不会覆盖已被手改的块。',
+  none:
+    'none 不写任何入口文件：只在挂载记录里标记“这个项目有意不加约束”，扫描时显示为“有意不约束”而不是“未挂载”，避免被误当成漏挂。适合创作型、探索型项目；已挂载的项目要改为 none，需先取消挂载。'
 };
 
 function updateProjectModeHint() {
@@ -1634,7 +1591,9 @@ function updateProjectDialog() {
   $('#project-dialog-title').textContent = `${currentProject.name} · ${currentProject.label}`;
   $('#project-dialog-meta').innerHTML = [
     `路径：<code>${esc(currentProject.path)}</code>`,
-    `入口：<code>${esc(currentProject.targetPath)}</code>（${esc(currentProject.file)}）`,
+    currentProject.targetPath
+      ? `入口：<code>${esc(currentProject.targetPath)}</code>（${esc(currentProject.file)}）`
+      : '入口：不写入口文件（有意不约束）',
     `Git 仓库：${esc(git)} · 入口跟踪：${esc(tracking)} · 本地忽略（.git/info/exclude）：${esc(ignore)}`,
     currentProject.gitWarning ? `提示：${esc(currentProject.gitWarning)}` : null
   ]
@@ -1744,7 +1703,7 @@ function renderUninstall(result) {
       esc(target.name),
       esc(uninstallEntryLabel(target, result.dryRun)),
       esc(target.reason),
-      `<code>${esc(entryPathText(target.entryPath))}</code>`
+      `<code>${esc(target.entryPath)}</code>`
     ]);
   const entries =
     entryRows.length === 0
@@ -1827,8 +1786,7 @@ async function loadOverview() {
       '部署记录',
       `${status.state.recordedTargets} 个目标${status.state.lastRun ? ` · ${status.state.lastRun}` : ''}`
     ],
-    ['版本阻止', `${status.summary.versionBlocked ?? 0} 个目标`],
-    ['仅技能', `${status.summary.skillsOnly ?? 0} 个目标`]
+    ['版本阻止', `${status.summary.versionBlocked ?? 0} 个目标`]
   ];
   $('#overview-cards').innerHTML = cards
     .map(
@@ -1843,7 +1801,7 @@ async function loadOverview() {
     esc(target.name),
     esc(target.label),
     target.recorded ? '有' : '无',
-    `<code>${esc(entryPathText(target.entryPath))}</code>${
+    `<code>${esc(target.entryPath)}</code>${
       target.entryPathProblem ? `<div class="hint">${esc(target.entryPathProblem)}</div>` : ''
     }`
   ]);
@@ -2024,7 +1982,8 @@ const HISTORY_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
-  'content-create': '新建内容'
+  'content-create': '新建内容',
+  'content-promote': '迁移到仓库'
 };
 
 const HISTORY_RESULT_LABELS = {
@@ -2134,7 +2093,7 @@ function renderHistoryDrift(status) {
         esc(target.name),
         esc(target.label),
         target.recorded ? '有' : '无',
-        `<code>${esc(entryPathText(target.entryPath))}</code>`,
+        `<code>${esc(target.entryPath)}</code>`,
         locateButton(statusTargetLocate(target))
       ]
     }));
@@ -2256,7 +2215,7 @@ function renderDiagnoseTargets(status) {
       esc(target.label),
       target.recorded ? '有' : '无',
       `<code>${esc(hashShort(target.deployedContentHash))}</code>`,
-      `<code>${esc(entryPathText(target.entryPath))}</code>`,
+      `<code>${esc(target.entryPath)}</code>`,
       locateButton(statusTargetLocate(target))
     ]
   }));
@@ -2371,7 +2330,7 @@ function diagnoseDeployText(value) {
   if (value?.error) return `不可用（${value.error}）`;
   const summary = value?.summary ?? value;
   if (!summary || typeof summary.ok !== 'number') return '不可用';
-  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，仅技能 ${summary.skillsOnly ?? 0}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
+  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
 }
 
 async function createBackups() {
@@ -2602,28 +2561,19 @@ function renderSettingsTools(result) {
             配置目录
             <input data-setting-field="configRoot" value="${esc(overrides.configRoot ?? '')}" placeholder="${esc(tool.configRoot)}" />
           </label>
-          ${
-            tool.strategy === 'skills-only'
-              ? ''
-              : `<label class="settings-field">
+          <label class="settings-field">
             入口文件
-            <input data-setting-field="entryPath" value="${esc(overrides.entryPath ?? '')}" placeholder="${esc(entryPathText(tool.entryPath))}" />
-          </label>`
-          }
+            <input data-setting-field="entryPath" value="${esc(overrides.entryPath ?? '')}" placeholder="${esc(tool.entryPath)}" />
+          </label>
           <label class="settings-field">
             技能目录
             <input data-setting-field="skillsDir" value="${esc(overrides.skillsDir ?? '')}" placeholder="${esc(tool.skillsDir ?? '未配置')}" />
           </label>
         </div>
-        <p class="hint">默认配置目录：${esc(tool.configRoot)}；默认入口：${esc(entryPathText(tool.entryPath))}。入口覆盖后不再尝试备选路径。</p>
-        ${
-          tool.strategy === 'skills-only'
-            ? '<p class="hint">该工具没有用户级文件入口：规则通过项目挂载写入项目根 AGENTS.md，用户级只部署技能 junction；账号级个性化指令由客户端管理。</p>'
-            : ''
-        }
+        <p class="hint">默认配置目录：${esc(tool.configRoot)}；默认入口：${esc(tool.entryPath)}。入口覆盖后不再尝试备选路径。</p>
         ${
           tool.entryPathProblem
-            ? `<p class="notice warn">入口路径：${esc(tool.entryPathProblem)}；当前使用 <code>${esc(entryPathText(tool.entryPath))}</code>。</p>`
+            ? `<p class="notice warn">入口路径：${esc(tool.entryPathProblem)}；当前使用 <code>${esc(tool.entryPath)}</code>。</p>`
             : ''
         }
         <p class="hint">版本：${esc(versionSummary(tool))}。版本要求留空表示不核对；支持精确版本、比较范围、<code>||</code> 多候选与英文括号分组，逗号表示同时满足且优先于 <code>||</code>。填写后部署、合并与备份恢复会先核对，不符或无法检测时阻止写入。</p>
@@ -3205,9 +3155,11 @@ function contentItemHtml(item) {
     contentSelection && contentItemMatches(contentSelection, item.kind, item.name);
   const marks = [];
   if (item.kind === 'template') marks.push('<span class="content-mark">入口</span>');
+  if (item.scope === 'local') marks.push('<span class="content-mark">本机，不进仓库</span>');
   if (item.isIndex) marks.push('<span class="content-mark">索引</span>');
   if (item.builtin) marks.push('<span class="content-mark">内置</span>');
   if (item.indexed === false) marks.push('<span class="content-mark warn">未登记</span>');
+  if (item.status === 'deprecated') marks.push('<span class="content-mark warn">已停用</span>');
 
   return `<button type="button" class="content-item${active ? ' active' : ''}" data-content-kind="${esc(
     item.kind
@@ -3235,11 +3187,16 @@ function paintContentEditor() {
     $('#content-save-box').hidden = true;
     $('#content-confirm').checked = false;
     $('#content-save').disabled = true;
+    $('#content-toggle').disabled = true;
+    $('#content-toggle').textContent = '停用';
+    resetContentToggle();
     return;
   }
 
   const meta = [contentSelection.file, `哈希 ${hashShort(contentSelection.fileHash)}`];
   if (contentSelection.kind === 'template') meta.push('入口模板 · 保存后需到部署页执行部署');
+  else meta.push(contentSelection.status === 'deprecated' ? '已停用' : '启用中');
+  if (contentSelection.scope === 'local') meta.push('本机内容，不进仓库');
   if (contentSelection.isIndex) meta.push('规则索引');
   if (contentSelection.builtin) meta.push('内置技能');
   $('#content-editor-title').textContent = `${
@@ -3252,7 +3209,21 @@ function paintContentEditor() {
   $('#content-dirty').hidden = !dirty;
   $('#content-validate').disabled = !dirty;
   $('#content-revert').disabled = !dirty;
+
+  const canToggle = contentSelection.kind !== 'template' && !contentSelection.isIndex;
+  $('#content-toggle').disabled = !canToggle;
+  $('#content-toggle').textContent =
+    contentSelection.status === 'deprecated' ? '启用' : '停用';
+  if (!canToggle) resetContentToggle();
+
   syncContentSave();
+}
+
+function resetContentToggle() {
+  pendingContentToggle = null;
+  $('#content-toggle-box').hidden = true;
+  $('#content-toggle-confirm').checked = false;
+  $('#content-toggle-apply').disabled = true;
 }
 
 function invalidateContentApply() {
@@ -3318,6 +3289,75 @@ function contentSaveValidationHtml(result) {
   return blocks.filter(Boolean).join('');
 }
 
+function contentStatusResultHtml(result) {
+  const tone =
+    result.status === 'preview' || result.status === 'applied' || result.status === 'unchanged'
+      ? 'ok'
+      : 'bad';
+  const blocks = [`<p class="notice ${tone}">${esc(result.reason)}</p>`];
+  if (result.indexFile) {
+    blocks.push(
+      `<p class="hint">规则索引：${result.indexChanged ? '将同步更新阅读顺序与文件职责' : '无需调整'}（<code>${esc(
+        result.indexFile
+      )}</code>）</p>`
+    );
+  }
+  blocks.push(contentIssueList(result.lint?.errors, '错误'));
+  blocks.push(contentIssueList(result.lint?.warnings, '提醒'));
+  if (result.build?.contentHash) {
+    blocks.push(`<p class="hint">构建：<code>${esc(hashShort(result.build.contentHash))}</code></p>`);
+  }
+  return blocks.filter(Boolean).join('');
+}
+
+async function previewContentToggle() {
+  clearError();
+  if (!contentSelection) throw new Error('请先选择规则或技能');
+  if (isContentDirty()) throw new Error('当前修改尚未保存；先保存或放弃修改，再切换状态');
+  const next = contentSelection.status === 'deprecated' ? 'active' : 'deprecated';
+  const result = await api('content', {
+    positionals: ['status', contentSelection.kind, contentSelection.name],
+    status: next,
+    expectedFileHash: contentSelection.fileHash
+  });
+  $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
+
+  if (result.canApply) {
+    pendingContentToggle = {
+      kind: contentSelection.kind,
+      name: contentSelection.name,
+      status: next,
+      expectedFileHash: contentSelection.fileHash
+    };
+    const label = next === 'deprecated' ? '已停用' : '启用';
+    $('#content-toggle-target').textContent = `将把 ${contentSelection.name} 改为“${label}”${
+      result.indexChanged ? '，并同步规则索引' : ''
+    }；写入后重建构建。`;
+    $('#content-toggle-confirm').checked = false;
+    $('#content-toggle-apply').disabled = true;
+    $('#content-toggle-box').hidden = false;
+  } else {
+    resetContentToggle();
+  }
+}
+
+async function applyContentToggle() {
+  if (!pendingContentToggle) throw new Error('请先预演状态变更');
+  const result = await api(
+    'content',
+    {
+      positionals: ['status', pendingContentToggle.kind, pendingContentToggle.name],
+      status: pendingContentToggle.status,
+      expectedFileHash: pendingContentToggle.expectedFileHash,
+      apply: true
+    },
+    true
+  );
+  $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
+  resetContentToggle();
+  await loadContentPage();
+}
+
 async function loadContentPage() {
   clearError();
   const result = await api('content', { positionals: ['list'] });
@@ -3355,6 +3395,8 @@ async function selectContentFile(kind, name) {
   contentSelection = result;
   contentSaved = result.content;
   contentValidation = null;
+  pendingContentToggle = null;
+  $('#content-toggle-box').hidden = true;
   $('#content-editor').value = result.content;
   $('#content-confirm').checked = false;
   $('#content-save-box').hidden = true;
@@ -3495,9 +3537,10 @@ function openContentNewDialog(kind) {
     ? '例如 storage-tips（不用写编号）'
     : '例如 release-check';
   $('#content-new-description-row').hidden = isRule;
+  $('#content-new-local').checked = true;
   $('#content-new-hint').textContent = isRule
-    ? '规则会自动分配下一个两位编号，并登记到 content/rules/00-index.md 的阅读顺序与文件职责表。'
-    : '技能会创建 content/skills/<名称>/SKILL.md；名称即技能标识，创建后不能改名，部署时会按此目录创建 junction。';
+    ? '默认建到本机目录 local/rules：不编号、不登记 00-index.md，构建时自动列入入口；取消勾选则写到 content/rules，自动分配两位编号并登记索引。'
+    : '默认建到本机目录 local/skills：不进仓库、不分发；取消勾选则创建 content/skills/<名称>/SKILL.md。名称即技能标识，创建后不能改名，部署时按目录创建 junction。';
   $('#content-new-error').hidden = true;
   $('#content-new-error').textContent = '';
   resetContentNewPreview();
@@ -3534,31 +3577,40 @@ async function previewContentCreate() {
   const isRule = contentNewKind === 'rule';
   const title = $('#content-new-title').value.trim();
   const description = isRule ? '' : $('#content-new-description').value.trim();
+  const local = $('#content-new-local').checked;
   const result = await api('content', {
     positionals: [isRule ? 'new-rule' : 'new-skill', name],
     title: title || undefined,
     description: isRule ? undefined : description,
+    local,
     dryRun: true
   });
   if (
     name !== $('#content-new-name').value.trim() ||
     title !== $('#content-new-title').value.trim() ||
-    description !== (isRule ? '' : $('#content-new-description').value.trim())
+    description !== (isRule ? '' : $('#content-new-description').value.trim()) ||
+    local !== $('#content-new-local').checked
   ) {
     return;
   }
 
-  pendingContentCreate = { kind: contentNewKind, name, title, description };
+  pendingContentCreate = { kind: contentNewKind, name, title, description, local };
   const lines = [
     `<p class="notice ok">预演通过：将创建 ${esc(result.file)}${
-      isRule ? '，并登记规则索引' : ''
-    }。</p>`
+      local ? '（本机，不进仓库）' : ''
+    }${isRule && !local ? '，并登记规则索引' : ''}。</p>`
   ];
-  if (isRule) {
+  if (isRule && !local) {
     lines.push(
       `<p class="hint">索引：${
         result.readingOrderUpdated ? '将登记阅读顺序' : '未找到阅读顺序'
       }；${result.dutyTableUpdated ? '将补文件职责表' : '未找到文件职责表'}。</p>`
+    );
+  } else if (local) {
+    lines.push(
+      isRule
+        ? '<p class="hint">本机规则不编号、不登记 00-index.md；构建时会列入入口的「本机规则」小节，部署后生效。</p>'
+        : '<p class="hint">本机技能写到 local/skills，不随仓库分发；部署时与仓库技能一样接入技能目录。</p>'
     );
   }
   lines.push(
@@ -3576,7 +3628,7 @@ async function previewContentCreate() {
 async function createContentFromDialog() {
   if (!pendingContentCreate) throw new Error('请先预演新建');
 
-  const { kind, name, title, description } = pendingContentCreate;
+  const { kind, name, title, description, local } = pendingContentCreate;
   const isRule = kind === 'rule';
   const result = await api(
     'content',
@@ -3584,6 +3636,7 @@ async function createContentFromDialog() {
       positionals: [isRule ? 'new-rule' : 'new-skill', name],
       title,
       description: isRule ? undefined : description,
+      local,
       build: true
     },
     true
@@ -3925,6 +3978,25 @@ function bindEvents() {
       .finally(paintContentEditor);
   });
   $('#content-confirm').addEventListener('change', syncContentSave);
+  $('#content-toggle').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, previewContentToggle)
+      .catch((error) => {
+        showError(error);
+        resetContentToggle();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-toggle-confirm').addEventListener('change', () => {
+    $('#content-toggle-apply').disabled = !$('#content-toggle-confirm').checked;
+  });
+  $('#content-toggle-apply').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, applyContentToggle)
+      .catch((error) => {
+        showError(error);
+        resetContentToggle();
+      })
+      .finally(paintContentEditor);
+  });
   $('#content-save').addEventListener('click', (event) => {
     withBusy(event.currentTarget, applyContentSave)
       .catch((error) => {
@@ -3966,11 +4038,12 @@ function bindEvents() {
   ]) {
     $(selector).addEventListener('input', handleContentNewFieldChange);
   }
+  $('#content-new-local').addEventListener('change', handleContentNewFieldChange);
 }
 
 async function init() {
   $('#cli-hint').textContent =
-    'CLI 等价命令：aiwb deploy / aiwb merge <工具 id> / aiwb uninstall / aiwb scan / aiwb attach <项目路径> / aiwb detach <项目路径> / aiwb content lint / aiwb content list / aiwb content read <类型> <名称> / aiwb content save <类型> <名称> --content-file <路径> --apply / aiwb content new-rule <slug> --build / aiwb content new-skill <名称> --description "触发场景" --build / aiwb settings show / aiwb settings set <设置项=值> --apply / aiwb backup list / aiwb backup create / aiwb backup prune / aiwb backup restore / aiwb log / aiwb diagnose --zip';
+    'CLI 等价命令：aiwb deploy / aiwb merge <工具 id> / aiwb uninstall / aiwb scan / aiwb attach <项目路径> / aiwb detach <项目路径> / aiwb content lint / aiwb content list / aiwb content read <类型> <名称> / aiwb content save <类型> <名称> --content-file <路径> --apply / aiwb content status <类型> <名称> --status active|deprecated --expected-hash <哈希> --apply / aiwb content new-rule <slug> --build / aiwb content new-skill <名称> --description "触发场景" --build / aiwb settings show / aiwb settings set <设置项=值> --apply / aiwb backup list / aiwb backup create / aiwb backup prune / aiwb backup restore / aiwb log / aiwb diagnose --zip';
   if (!token) {
     setConn(false, '缺少令牌');
     showError('地址缺少访问令牌，请使用 aiwb gui 输出的完整地址打开。');

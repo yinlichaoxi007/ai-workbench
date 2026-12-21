@@ -7,13 +7,16 @@ import { sha256 } from '../lib/hash.mjs';
 import { acquireLock } from '../lib/lock.mjs';
 import { planMemoryBlock } from '../lib/memory-block.mjs';
 import { planBlockMerge, planSeparateFile } from '../lib/merge-engine.mjs';
+import { buildProfileText, profilePathFor } from '../lib/profile-bootstrap.mjs';
 import { recordOperations } from '../lib/operation-log.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { applySkillJunctions, planSkillJunctions } from '../lib/skills-junction.mjs';
-import { applySkillProfile, planSkillProfile } from '../lib/skill-profile.mjs';
 import { readState, writeState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 import { formatLocalIso } from '../lib/time.mjs';
+
+// 旧版本机实现写入的引导文件标记，仅用于合并后接管已有部署。
+const LEGACY_PROFILE_MARKER = '<!-- aiwb:skill-profile -->';
 
 /**
  * 预演或执行入口部署。默认只预演，--apply 才写外部文件。
@@ -45,16 +48,9 @@ export async function run(ctx, params = {}) {
         ctx.repoRoot,
         resolvePath(build.machine.paths['全局工作台'])
       );
-  const targets = selected.map((tool) => {
-    const target = planTarget({ tool, build, stored: state.targets[tool.id] ?? null });
-    if (tool.entry.strategy === 'skills-only' && target.action === 'skills-only') {
-      target.profile = planSkillProfile(tool, {
-        repoRoot: ctx.repoRoot,
-        machine: build.machine
-      });
-    }
-    return target;
-  });
+  const targets = selected.map((tool) =>
+    planTarget({ tool, build, stored: state.targets[tool.id] ?? null, repoRoot: ctx.repoRoot })
+  );
   const skillsPlan = planSkillJunctions(ctx.repoRoot, selected);
 
   const result = {
@@ -127,26 +123,6 @@ export async function run(ctx, params = {}) {
         continue;
       }
 
-      if (target.action === 'skills-only') {
-        try {
-          if (target.profile) target.profile = applySkillProfile(target.profile);
-          target.applyStatus = 'skills-only';
-        } catch (error) {
-          failure = {
-            id: target.id,
-            name: target.name,
-            entryPath: target.profile?.path ?? null,
-            error: error.message
-          };
-          if (target.profile) {
-            target.profile.applyStatus = 'failed';
-            target.profile.error = error.message;
-          }
-          target.applyStatus = 'failed';
-        }
-        continue;
-      }
-
       if (isWritableAction(target.action)) {
         try {
           const written = applyTargetPlan({
@@ -196,11 +172,6 @@ export async function run(ctx, params = {}) {
       ok: !failure && skillsFailure === 0,
       written: targets.filter((target) => target.applyStatus === 'written').length,
       unchanged: targets.filter((target) => target.applyStatus === 'unchanged').length,
-      skillsOnly: targets.filter((target) => target.applyStatus === 'skills-only').length,
-      profileCreated: targets.filter((target) => target.profile?.applyStatus === 'created').length,
-      profileUpdated: targets.filter((target) => target.profile?.applyStatus === 'updated').length,
-      profileUnchanged: targets.filter((target) => target.profile?.applyStatus === 'unchanged')
-        .length,
       blocked: versionBlocked,
       skipped: targets.filter((target) => ['skipped', 'aborted'].includes(target.applyStatus))
         .length,
@@ -231,23 +202,6 @@ function deployLogEntries({ targets, global, skills, failure }) {
   const entries = [];
 
   for (const target of targets) {
-    if (target.profile?.applyStatus === 'created' || target.profile?.applyStatus === 'updated') {
-      entries.push({
-        action: 'deploy-profile',
-        tool: target.id,
-        target: target.profile.path,
-        result: target.profile.applyStatus
-      });
-    } else if (target.profile?.applyStatus === 'failed') {
-      entries.push({
-        action: 'deploy-profile',
-        tool: target.id,
-        target: target.profile.path,
-        result: 'failed',
-        detail: { error: target.profile.error ?? '本机引导文件写入失败' }
-      });
-    }
-
     if (target.applyStatus === 'written') {
       entries.push({
         action: 'deploy',
@@ -333,10 +287,11 @@ function recordTarget(state, target, written, contentHash, now) {
     record.splitFileHash = written.splitFileHash;
   }
   if (written.memoryMode) record.memoryMode = written.memoryMode;
+  if (written.profileMode) record.profileMode = written.profileMode;
   state.targets[target.id] = record;
 }
 
-function planTarget({ tool, build, stored }) {
+function planTarget({ tool, build, stored, repoRoot }) {
   const base = {
     id: tool.id,
     name: tool.name,
@@ -389,25 +344,6 @@ function planTarget({ tool, build, stored }) {
     };
   }
 
-  if (tool.entry.strategy === 'skills-only') {
-    if (!tool.versionCheck.ok) {
-      return {
-        ...base,
-        exists: false,
-        fileHash: null,
-        action: 'version-blocked',
-        reason: tool.versionCheck.reason
-      };
-    }
-    return {
-      ...base,
-      exists: false,
-      fileHash: null,
-      action: 'skills-only',
-      reason: '没有用户级文件入口：规则通过项目挂载，本次只部署技能'
-    };
-  }
-
   if (tool.entryPathBlocked) {
     return {
       ...base,
@@ -416,6 +352,10 @@ function planTarget({ tool, build, stored }) {
       action: 'manual',
       reason: tool.entryPathProblem
     };
+  }
+
+  if (tool.entry.strategy === 'skills-only') {
+    return planProfileTarget({ tool, build, stored, repoRoot });
   }
 
   if (!tool.versionCheck.ok) {
@@ -532,6 +472,113 @@ function planTarget({ tool, build, stored }) {
   return { ...base, exists, encoding, hasBom, fileHash, ...plan };
 }
 
+function planProfileTarget({ tool, build, stored, repoRoot }) {
+  const bootstrapPath = tool.bootstrapPath ?? profilePathFor(tool.configRoot);
+  const globalWorkbenchPath = build.machine.paths['全局工作台']
+    ? resolvePath(build.machine.paths['全局工作台'])
+    : null;
+  const profileText = buildProfileText({
+    repoRoot,
+    machineFilePath: build.machine.filePath,
+    globalWorkbenchPath
+  });
+  const profileHash = sha256(Buffer.from(profileText, 'utf8'));
+
+  let existingHash = null;
+  let existingText = null;
+  let exists = false;
+  let readProblem = null;
+  try {
+    if (fs.existsSync(bootstrapPath)) {
+      exists = true;
+      const buffer = fs.readFileSync(bootstrapPath);
+      existingHash = sha256(buffer);
+      existingText = buffer.toString('utf8');
+    }
+  } catch (error) {
+    readProblem = `引导文件无法读取：${error.message}`;
+  }
+
+  const base = {
+    id: tool.id,
+    name: tool.name,
+    status: tool.status,
+    custom: tool.custom === true,
+    enabled: tool.enabled,
+    installed: tool.installed,
+    version: tool.version,
+    detectedVersion: tool.detectedVersion,
+    versionDetail: tool.versionDetail,
+    versionSource: tool.versionSource,
+    versionCheck: tool.versionCheck,
+    configRoot: tool.configRoot,
+    configRootExists: tool.configRootExists,
+    entryPath: bootstrapPath,
+    entryPrimaryPath: bootstrapPath,
+    entryPathSource: 'profile',
+    entryPathProblem: readProblem,
+    entryPathBlocked: false,
+    usingFallback: false,
+    strategy: 'skills-only',
+    splitFilePath: null,
+    skillsDir: tool.skillsDir,
+    skillsDirExists: tool.skillsDirExists,
+    contentHash: build.contentHash,
+    deployedContentHash: stored?.contentHash ?? null,
+    profileMode: 'skills-only',
+    profileText,
+    profileHash,
+    fileHash: existingHash,
+    blockHash: profileHash,
+    exists,
+    encoding: 'utf-8',
+    hasBom: false
+  };
+
+  if (readProblem) return { ...base, action: 'manual', reason: readProblem };
+  if (!exists) {
+    return {
+      ...base,
+      action: 'create-profile',
+      reason: '将创建本机引导文件（仅技能目标，不写用户级规则入口）'
+    };
+  }
+  if (!stored) {
+    const legacyManaged =
+      typeof existingText === 'string' && existingText.includes(LEGACY_PROFILE_MARKER);
+    if (!legacyManaged && existingText !== profileText) {
+      return {
+        ...base,
+        action: 'manual',
+        reason: '引导文件已存在但无部署记录，需人工确认'
+      };
+    }
+    if (existingText === profileText) {
+      return {
+        ...base,
+        action: 'unchanged',
+        reason: '仅技能目标，引导文件已就位'
+      };
+    }
+    return {
+      ...base,
+      action: 'update-profile',
+      reason: '将接管旧版工作台生成的本机引导文件并更新路径指针'
+    };
+  }
+  if (existingHash !== stored.fileHash) {
+    return {
+      ...base,
+      action: 'manual',
+      reason: '引导文件与部署记录不一致，需人工确认'
+    };
+  }
+  if (stored.contentHash && stored.contentHash === build.contentHash) {
+    return { ...base, action: 'unchanged', reason: '仅技能目标，引导文件就位' };
+  }
+  return { ...base, action: 'update-profile', reason: '将更新本机引导文件中的路径指针' };
+}
+
 function readFrontmatter(tool) {
   if (tool.frontmatterTemplate) {
     if (!fs.existsSync(tool.frontmatterTemplate)) {
@@ -549,7 +596,6 @@ function summarize(targets) {
     insert: 0,
     update: 0,
     unchanged: 0,
-    skillsOnly: 0,
     manual: 0,
     versionBlocked: 0,
     skipped: 0,
@@ -561,8 +607,9 @@ function summarize(targets) {
     'append-block': 'append',
     'insert-block': 'insert',
     'update-block': 'update',
+    'create-profile': 'create',
+    'update-profile': 'update',
     unchanged: 'unchanged',
-    'skills-only': 'skillsOnly',
     manual: 'manual',
     'version-blocked': 'versionBlocked',
     'skip-not-installed': 'skipped',

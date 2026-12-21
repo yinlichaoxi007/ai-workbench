@@ -11,6 +11,7 @@
 | CodeBuddy CN | `~/.codebuddy/rules/00-ai-workbench.mdc` | 新增独立文件 | 规则目录已实测 | 2026-10-26 复查目录不存在 |
 | QwenWork CN | `~/.qwenworkcn/awareness/main/AGENTS.md` | 追加工作台块 | 应用启动加载路径与初始化模板已实测；加载待抽检；配置根下 AGENTS.md/rules.md 不自动加载 | 技能目录已实测 |
 | WorkBuddy | `~/.workbuddy/user-<uid>-<企业或个人>/MEMORY.md`（未绑定回落 `~/.workbuddy/MEMORY.md`；拆分 `memory/ai-workbench-global-rules.md`） | 记忆注入区块；超预算只保留钩子 | 用户级只加载记忆/人设文件；账号目录按 `storage/skeleton/account-snapshot.json` 动态解析，应用包与日志均已确认；规则复述与项目级加载待抽检 | 技能目录已实测 |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` | 追加工作台块 | `dsh-agent-instructions` 文档确认首次请求先加载用户全局 `$DSH_HOME/AGENTS.md`；2026-12-17 本机已部署工作台块；新会话加载待抽检 | `dsh-skill-filesystem` 文档确认用户 DSH 技能根 `<dshHome>/skills`；本机 `~/.dsh/skills` 与技能 junction 已部署，DSH 是否识别待实测 |
 | 豆包工作 | 无用户级文件入口；项目根 `AGENTS.md`（走 `attach`）；账号级「个性化 / 工作任务偏好指令」由客户端管理，工作台不写 | 仅技能 junction + 配置根 `.aiwb/profile.md` 本机引导；规则随项目挂载 | 客户端文案与代码确认只从“主要工作目录”读取 `AGENTS.md`、`config.toml` 与技能文件；另有账号级个性化偏好指令（账号级 `AGENTS.md`，`flowMoaMemoryApiService.AgwGetAgentsMd` / `AgwSetAgentsMd`，服务端 `/alice/generaltask/memory/get_agentsmd` / `/set_agentsmd`，上限 1 万字符，保存做安全审核）；它是服务端账号记忆，不是本地文件，不能按 WorkBuddy 的 `MEMORY.md` 注入（2026-11-28 复核） | `.user_skills` 已被客户端扫描为本地技能目录；部署写本机引导文件；junction 加载待实测 |
 | Claude Code | `~/.claude/CLAUDE.md`（备选 `AGENTS.md`） | 追加工作台块 | 官方文档；配置根存在但 CLI 未安装 | 官方文档；目录不存在 |
 | Codex CLI | `~/.codex/AGENTS.md` | 追加工作台块 | 官方文档；本机未安装 | 官方文档 |
@@ -38,9 +39,9 @@
 ## 无用户级文件入口（skills-only）
 
 - 部分工具只在项目/工作目录读取规则，没有用户级规则文件；即使客户端另有账号级“自定义指令 / 个性化”编辑框，只要没有稳定文件路径，也不计入可部署入口。`entry.strategy: "skills-only"` 表示这类目标：不解析、不写入用户级入口，只参与技能 junction 与项目挂载。
-- 工作台给 skills-only 目标在技能目录下写 `.aiwb/profile.md` 本机引导文件，只含仓库、机器档案、全局工作台三个路径指针；技能先读它，再读全局入口。它不是用户级规则或账号记忆，不进入仓库，卸载时随目标清理。
-- 该类目标在部署预演中记为“仅技能”并单列引导文件动作，状态中单列；`merge`、`backup restore` 明确拒绝，`backup create` 记为“无需备份”，`uninstall` 移除技能 junction、本机引导文件与部署记录。
-- 注意区分“本地记忆文件”和“账号级记忆接口”：WorkBuddy 的 `MEMORY.md` 是本地文件，可用 `memory-block` 注入；豆包工作的账号级 `AGENTS.md` 走 `/alice/generaltask/memory/*` 服务端接口，没有本地文件，不能照搬 WorkBuddy 的注入方式。
+- 工作台给 skills-only 目标在配置根 `.aiwb/profile.md` 写本机引导文件，只含仓库、机器档案、全局工作台三个路径指针；技能先读它，再读全局入口。它不是用户级规则或账号记忆，不进入仓库，卸载时随目标清理。`skillsDir` 支持 `{configRoot}` 占位符，配置根覆盖后技能路径同步。
+- 该类目标在部署预演中记为“仅技能”，状态中单列；`merge`、`backup restore` 明确拒绝，`backup create` 记为“无需备份”，`uninstall` 移除技能 junction、本机引导文件与部署记录。引导文件已存在但无部署记录、或与部署记录不一致时，部署按“需人工确认”处理，不覆盖。
+- 注意区分“本地记忆文件”和“账号级记忆接口”：WorkBuddy 的 `MEMORY.md` 是本地文件，可用 `memory-block` 注入；豆包工作的账号级 `AGENTS.md` 走 `/alice/generaltask/memory/*` 服务端接口，没有本地文件，不能照搬 WorkBuddy 的注入方式，也默认不纳入工作台的读取、写入、备份与诊断范围。
 - 规则通过 `attach` 写入项目根 `AGENTS.md`（或工具认可的同类文件），前提是该工具会加载项目级指令。豆包工作属于这一类：用户级只接技能，规则必须在打开的项目里生效。
 
 ## 记忆注入部署

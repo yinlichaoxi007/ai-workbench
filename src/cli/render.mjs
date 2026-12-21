@@ -83,7 +83,7 @@ export function renderDetect(result) {
     tool.installed ? '是' : '否',
     versionSummary(tool),
     strategyLabel(tool.strategy),
-    entryPathLabel(tool.entryPath),
+    tool.entryPath,
     tool.entryExists ? (tool.usingFallback ? '是（备选路径）' : '是') : '否',
     tool.skillsDirExists ? '存在' : '无'
   ]);
@@ -110,7 +110,7 @@ function renderEntryPathNotices(tools) {
 function strategyLabel(strategy) {
   if (strategy === 'separate-file') return '独立文件';
   if (strategy === 'memory-block') return '记忆注入';
-  if (strategy === 'skills-only') return '仅技能（无用户级文件入口）';
+  if (strategy === 'skills-only') return '仅技能';
   return '追加块';
 }
 
@@ -147,8 +147,10 @@ export function renderContent(result) {
     }
     for (const rule of result.rules) {
       const marks = [
+        rule.scope === 'local' ? '本机，不进仓库' : null,
         rule.isIndex ? '索引' : null,
-        rule.indexed ? null : '未登记索引'
+        rule.indexed ? null : '未登记索引',
+        rule.status === 'deprecated' ? '已停用' : null
       ].filter(Boolean);
       lines.push(
         `  [规则] ${rule.file}${marks.length > 0 ? `（${marks.join('，')}）` : ''} - ${rule.title}`
@@ -157,7 +159,8 @@ export function renderContent(result) {
     for (const skill of result.skills) {
       const marks = [
         skill.builtin ? '内置' : null,
-        skill.scope === 'local' ? '本机专用，不进仓库' : null
+        skill.scope === 'local' ? '本机专用，不进仓库' : null,
+        skill.status === 'deprecated' ? '已停用' : null
       ].filter(Boolean);
       lines.push(
         `  [技能] ${skill.file}${marks.length > 0 ? `（${marks.join('，')}）` : ''} - ${skill.title}`
@@ -166,11 +169,46 @@ export function renderContent(result) {
     return lines.join('\n');
   }
 
+  if (result.subcommand === 'status') {
+    const labels = {
+      preview: '预演通过，确认后写入',
+      unchanged: '状态无变化',
+      blocked: '未写入',
+      applied: '已写入'
+    };
+    const lines = [
+      `内容状态：${labels[result.status] ?? result.status}`,
+      `  文件：${result.file}`,
+      `  状态：${result.previousStatus ?? '—'} → ${result.contentStatus ?? '—'}`,
+      `  哈希：${result.fileHash}${result.nextHash ? ` → ${result.nextHash}` : ''}`
+    ];
+    if (result.indexFile) {
+      lines.push(
+        `  索引：${result.indexChanged ? `已同步 ${result.indexFile}` : `${result.indexFile} 无需调整`}`
+      );
+    }
+    for (const error of result.lint?.errors ?? []) {
+      lines.push(`  [错误] ${formatIssue(error)}`);
+    }
+    for (const warning of result.lint?.warnings ?? []) {
+      lines.push(`  [提醒] ${formatIssue(warning)}`);
+    }
+    if (result.build) {
+      lines.push(`  构建：${result.build.contentHash}（已重建 ${result.build.entry}）`);
+    }
+    lines.push('', `结果：${result.reason}`);
+    return lines.join('\n');
+  }
+
   if (result.subcommand === 'read') {
     return [
       '内容正文',
       `  文件：${result.file}`,
+      ...(result.scope
+        ? [`  来源：${result.scope === 'local' ? '本机，不进仓库' : '仓库'}`]
+        : []),
       `  哈希：${result.fileHash}`,
+      ...(result.status ? [`  状态：${result.status === 'deprecated' ? '已停用' : '启用'}`] : []),
       '',
       result.content.trimEnd()
     ].join('\n');
@@ -186,6 +224,9 @@ export function renderContent(result) {
     const lines = [
       `内容保存：${labels[result.status] ?? result.status}`,
       `  文件：${result.file}`,
+      ...(result.scope
+        ? [`  来源：${result.scope === 'local' ? '本机，不进仓库' : '仓库'}`]
+        : []),
       `  哈希：${result.fileHash}${result.nextHash ? ` → ${result.nextHash}` : ''}`
     ];
     for (const error of result.lint?.errors ?? []) {
@@ -200,6 +241,8 @@ export function renderContent(result) {
     lines.push('', `结果：${result.reason}`);
     return lines.join('\n');
   }
+
+  if (result.subcommand === 'promote') return renderPromote(result);
 
   const lines = [
     result.dryRun ? '内容创建预演（不会写入文件）' : '内容已创建',
@@ -217,12 +260,17 @@ export function renderContent(result) {
   }
 
   if (result.subcommand === 'new-rule') {
-    const prefix = result.dryRun ? '将' : '已';
-    lines.push(
-      `  索引：${result.readingOrderUpdated ? `${prefix}登记阅读顺序` : '未找到阅读顺序'}；${
-        result.dutyTableUpdated ? `${prefix}补文件职责表` : '未找到文件职责表'
-      }`
-    );
+    if (result.scope === 'local') {
+      lines.push('  来源：本机规则（local/rules，不进仓库、不分发）');
+      lines.push('  索引：本机规则不登记 00-index.md，构建时自动列入入口的「本机规则」小节');
+    } else {
+      const prefix = result.dryRun ? '将' : '已';
+      lines.push(
+        `  索引：${result.readingOrderUpdated ? `${prefix}登记阅读顺序` : '未找到阅读顺序'}；${
+          result.dutyTableUpdated ? `${prefix}补文件职责表` : '未找到文件职责表'
+        }`
+      );
+    }
   }
 
   if (result.dryRun) {
@@ -240,6 +288,78 @@ function formatIssue(issue) {
   return `${issue.file}：${issue.message}`;
 }
 
+function renderPromote(result) {
+  const labels = {
+    preview: result.canApply ? '自动检查通过，待人工确认' : '预演未通过',
+    'manual-review': '待人工确认盲区',
+    applied: '已迁移到仓库',
+    blocked: '未迁移'
+  };
+  const lines = [
+    `内容迁移：${labels[result.status] ?? result.status}`,
+    `  类型：${result.kind === 'rule' ? '规则' : '技能'}（${result.name}）`,
+    `  来源：${result.source.file}`,
+    `  目标：${result.target.file}`
+  ];
+
+  if (result.kind === 'rule') {
+    lines.push(
+      `  编号：${result.numbering}；${
+        result.applied ? '已登记' : '将登记'
+      } 00-index.md 的阅读顺序与文件职责表`
+    );
+  } else {
+    lines.push(`  文件：${result.files.length} 个（整目录复制）`);
+  }
+
+  lines.push(
+    `  脱敏：${
+      result.audit.blocking === 0
+        ? `通过${result.audit.warnings > 0 ? `（${result.audit.warnings} 处提醒）` : ''}`
+        : `命中 ${result.audit.blocking} 处阻断、${result.audit.warnings} 处提醒`
+    }`
+  );
+
+  const shown = result.audit.findings.slice(0, 20);
+  for (const finding of shown) {
+    lines.push(
+      `  [${finding.severity === 'block' ? '阻断' : '提醒'}] ${finding.file}:${finding.line}:${finding.column} ${finding.type}：${finding.sample}`
+    );
+  }
+  if (result.audit.findings.length > shown.length) {
+    lines.push(`  …还有 ${result.audit.findings.length - shown.length} 条，见 --json`);
+  }
+
+  if (!result.applied && result.manualReview) {
+    const items = result.manualReview.items ?? [];
+    const skipped = result.manualReview.skippedBinaryFiles ?? [];
+    lines.push('', '人工确认清单（自动审计无法覆盖，请逐项检查）：');
+    items.forEach((item, index) => {
+      lines.push(`  [ ] ${index + 1}. ${item.title}：${item.detail}`);
+    });
+    if (skipped.length > 0) {
+      lines.push(
+        `  [ ] ${items.length + 1}. 二进制附件（已跳过扫描，逐个打开确认）：${skipped.join('、')}`
+      );
+    }
+    lines.push(`  全部确认无涉密后，执行 --apply --confirm-manual`);
+  }
+
+  if (result.applied) {
+    lines.push('  本地副本：已删除');
+    if (result.build) {
+      lines.push(`  构建：${result.build.contentHash}（已重建 ${result.build.entry}）`);
+    }
+  } else if (result.status === 'blocked' || result.canApply === false) {
+    lines.push('  本地副本：保留（未迁移）');
+  } else {
+    lines.push('  本地副本：确认后删除');
+  }
+
+  lines.push('', `结果：${result.reason}`);
+  return lines.join('\n');
+}
+
 export function renderDeploy(result) {
   const showApply = !result.dryRun;
   const headers = showApply
@@ -252,9 +372,9 @@ export function renderDeploy(result) {
           actionLabel(target.action),
           applyStatusLabel(target.applyStatus),
           target.reason,
-          entryPathLabel(target.entryPath)
+          target.entryPath
         ]
-      : [target.name, actionLabel(target.action), target.reason, entryPathLabel(target.entryPath)]
+      : [target.name, actionLabel(target.action), target.reason, target.entryPath]
   );
 
   const lines = [
@@ -273,7 +393,6 @@ export function renderDeploy(result) {
   lines.push('', table(headers, rows), '');
   lines.push(...renderSkills(result.skills, showApply), '');
   lines.push(...renderMemoryTargets(result.targets));
-  lines.push(...renderSkillProfiles(result.targets));
 
   if (showApply) {
     if (result.apply?.failure) {
@@ -283,16 +402,8 @@ export function renderDeploy(result) {
     }
     if (result.apply) {
       lines.push(
-        `写入 ${result.apply.written}，无变化 ${result.apply.unchanged}，仅技能 ${result.apply.skillsOnly ?? 0}，版本阻止 ${result.apply.blocked ?? 0}，跳过 ${result.apply.skipped}，失败 ${result.apply.failed}`
+        `写入 ${result.apply.written}，无变化 ${result.apply.unchanged}，版本阻止 ${result.apply.blocked ?? 0}，跳过 ${result.apply.skipped}，失败 ${result.apply.failed}`
       );
-      if (
-        typeof result.apply.profileCreated === 'number' ||
-        typeof result.apply.profileUpdated === 'number'
-      ) {
-        lines.push(
-          `本机引导：新建 ${result.apply.profileCreated ?? 0}，更新 ${result.apply.profileUpdated ?? 0}，无变化 ${result.apply.profileUnchanged ?? 0}`
-        );
-      }
     }
   } else {
     lines.push(`汇总：${summaryLabel(result.summary)}`);
@@ -302,7 +413,7 @@ export function renderDeploy(result) {
   if (manual.length > 0) {
     lines.push('', '需人工处理：');
     for (const target of manual) {
-      lines.push(`  - ${target.name}：${target.reason}（${entryPathLabel(target.entryPath)}）`);
+      lines.push(`  - ${target.name}：${target.reason}（${target.entryPath}）`);
     }
   }
 
@@ -310,7 +421,7 @@ export function renderDeploy(result) {
   if (pathNotices.length > 0) {
     lines.push('', '入口路径提示：');
     for (const target of pathNotices) {
-      lines.push(`  - ${target.name}：${target.entryPathProblem}（当前入口 ${entryPathLabel(target.entryPath)}）`);
+      lines.push(`  - ${target.name}：${target.entryPathProblem}（当前入口 ${target.entryPath}）`);
     }
   }
 
@@ -338,24 +449,6 @@ function renderMemoryTargets(targets) {
       );
     }
     for (const warning of target.warnings ?? []) {
-      lines.push(`    提醒：${warning}`);
-    }
-  }
-  return lines;
-}
-
-function renderSkillProfiles(targets) {
-  const profiles = targets.filter((target) => target.profile);
-  if (profiles.length === 0) return [];
-
-  const lines = ['', '本机引导文件：'];
-  for (const target of profiles) {
-    const status = target.profile.applyStatus ?? target.profile.action;
-    const note = target.profile.reason ? `，${target.profile.reason}` : '';
-    lines.push(
-      `  ${target.name}：${profileStatusLabel(status)} ${target.profile.path}${note}`
-    );
-    for (const warning of target.profile.warnings ?? []) {
       lines.push(`    提醒：${warning}`);
     }
   }
@@ -473,25 +566,25 @@ export function renderBackup(result) {
     const statusLabel = {
       created: '已创建',
       missing: '无入口',
-      skipped: '无需备份',
+      'no-backup': '无需备份',
       failed: '失败'
     };
     const lines = [
       '备份创建',
-      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，无需备份 ${result.summary.skipped ?? 0}，失败 ${result.summary.failed}`
+      `  范围：${result.tool ?? '全部工具'}；已创建 ${result.summary.created}，无入口 ${result.summary.missing}，无需备份 ${result.summary.noBackup ?? 0}，失败 ${result.summary.failed}`
     ];
 
-    if (
-      result.summary.created === 0 &&
-      result.summary.failed === 0 &&
-      (result.summary.skipped ?? 0) === 0
-    ) {
-      lines.push('', '  没有找到可备份的入口文件。');
+    if (result.summary.created === 0 && result.summary.failed === 0) {
+      if ((result.summary.noBackup ?? 0) > 0) {
+        lines.push('', '  仅技能目标，无用户级入口，无需备份。');
+      } else {
+        lines.push('', '  没有找到可备份的入口文件。');
+      }
     } else {
       const rows = result.tools.map((tool) => [
         tool.name,
         statusLabel[tool.status] ?? tool.status,
-        entryPathLabel(tool.entryPath),
+        tool.entryPath,
         tool.backup ?? '—',
         tool.reason ?? ''
       ]);
@@ -692,7 +785,7 @@ export function renderProjectScan(result) {
     `  来源：${result.source === 'option' ? '--root 指定' : '机器档案'}`,
     `  项目父级：${result.roots.length > 0 ? result.roots.join('；') : '（未配置）'}`,
     `  构建产物：${result.buildExists ? '存在' : '缺失，挂载前先运行 aiwb build'}`,
-    `  汇总：共 ${summary.total}，已挂载 ${summary.mounted}，指针待更新 ${summary.stale}，块被手改 ${summary.drift}，块缺失 ${summary.missingBlock}，入口缺失 ${summary.missingEntry}，有块无记录 ${summary.unmanaged}，入口已跟踪 ${summary.tracked}，未挂载 ${summary.notMounted}，目录缺失 ${summary.missing}，块标记异常 ${summary.malformed}，编码不支持 ${summary.unsupported}`
+    `  汇总：共 ${summary.total}，已挂载 ${summary.mounted}，指针待更新 ${summary.stale}，块被手改 ${summary.drift}，块缺失 ${summary.missingBlock}，入口缺失 ${summary.missingEntry}，有块无记录 ${summary.unmanaged}，有块但记录为不约束 ${summary.unexpectedBlock ?? 0}，有意不约束 ${summary.unconstrained ?? 0}，入口已跟踪 ${summary.tracked}，未挂载 ${summary.notMounted}，目录缺失 ${summary.missing}，块标记异常 ${summary.malformed}，编码不支持 ${summary.unsupported}`
   ];
 
   for (const warning of result.warnings) {
@@ -707,6 +800,7 @@ export function renderProjectScan(result) {
   const rows = result.projects.map((project) => [
     project.name,
     project.label,
+    project.mode ?? '—',
     project.file ?? '',
     project.recorded ? '有' : '无',
     project.isRepo ? (project.gitWarning ? '工作树/子模块' : '是') : '否',
@@ -716,7 +810,7 @@ export function renderProjectScan(result) {
   ]);
   lines.push(
     '',
-    table(['项目', '状态', '入口', '记录', 'Git 仓库', '入口跟踪', '本地忽略', '路径'], rows),
+    table(['项目', '状态', '方式', '入口', '记录', 'Git 仓库', '入口跟踪', '本地忽略', '路径'], rows),
     '',
     '  说明：Git 仓库指项目自身是否为 git 工作区；“入口跟踪”指入口文件是否在 git 索引中；“本地忽略”指 .git/info/exclude 是否含入口行，只在本机生效，不会提交，也不改 .gitignore。'
   );
@@ -730,6 +824,8 @@ export function renderProjectAttach(result) {
     'append-block': result.dryRun ? '将追加块' : '已追加块',
     'update-block': result.dryRun ? '将更新块' : '已更新块',
     unchanged: '无需变更',
+    'record-none': result.dryRun ? '将记录为有意不约束' : '已记录为有意不约束',
+    recorded: '已记录为有意不约束',
     created: '已新建文件',
     appended: '已追加块',
     updated: '已更新块',
@@ -740,7 +836,7 @@ export function renderProjectAttach(result) {
   const lines = [
     result.dryRun ? '项目挂载预演（不会写入文件）' : '项目挂载已执行',
     `  项目：${plan.name}（${plan.projectPath}）`,
-    `  方式：${plan.mode}（${plan.file}）`,
+    `  方式：${plan.mode}（${plan.file ?? '不写入口文件'}）`,
     `  动作：${attachmentLabel[status] ?? status}`,
     `  说明：${plan.reason ?? '入口已是最新'}`,
     `  Git 仓库：${plan.git?.isRepo ? (plan.git.warning ? '工作树/子模块' : '是') : '否'}`,
@@ -766,7 +862,12 @@ export function renderProjectAttach(result) {
   if (plan.error) lines.push(`  错误：${plan.error}`);
   if (result.apply?.reason) lines.push('', `执行结果：${result.apply.reason}`);
   if (result.dryRun && plan.canApply) {
-    lines.push('', '  加 --apply 写入；写入前会备份现有入口。');
+    lines.push(
+      '',
+      plan.mode === 'none'
+        ? '  加 --apply 记录为有意不约束；不会写入任何入口文件。'
+        : '  加 --apply 写入；写入前会备份现有入口。'
+    );
   }
   if (result.dryRun && plan.status === 'blocked' && plan.reason) {
     lines.push('', '  当前状态下不会写入；请按说明处理后重试。');
@@ -846,15 +947,17 @@ function renderSkills(skills, applied) {
   for (const source of sourceDirs) {
     lines.push(`  源目录：${source.dir}${source.scope === 'local' ? '（本机专用，不进仓库）' : ''}`);
   }
-  if (skills.skills.length === 0) {
-    lines.push('  技能：暂无自建技能');
+  if (skills.skills.length === 0 && (skills.summary?.remove ?? 0) === 0) {
+    lines.push('  技能：暂无启用的自建技能');
     return lines;
   }
-  lines.push(
-    `  技能：${skills.skills
-      .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
-      .join('、')}`
-  );
+  if (skills.skills.length > 0) {
+    lines.push(
+      `  技能：${skills.skills
+        .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
+        .join('、')}`
+    );
+  }
   if (skills.aborted) {
     lines.push('  本次未执行：入口写入失败或全局工作台冲突。');
   }
@@ -880,7 +983,7 @@ function renderSkills(skills, applied) {
 
   const summary = skills.summary;
   lines.push(
-    `  汇总：${skills.applied ? '已创建' : '新建'} ${summary.create}，无变化 ${summary.unchanged}，冲突 ${summary.conflict}，跳过 ${summary.skipped}，失败 ${summary.failed}`
+    `  汇总：${skills.applied ? '已创建' : '新建'} ${summary.create}，移除停用 ${summary.remove ?? 0}，无变化 ${summary.unchanged}，冲突 ${summary.conflict}，跳过 ${summary.skipped}，失败 ${summary.failed}`
   );
   return lines;
 }
@@ -901,7 +1004,8 @@ const LOG_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
-  'content-create': '新建内容'
+  'content-create': '新建内容',
+  'content-promote': '迁移到仓库'
 };
 
 const LOG_RESULT_LABELS = {
@@ -1052,7 +1156,7 @@ export function renderDiagnose(result) {
 function diagnoseDeployLabel(deploy) {
   if (deploy.error) return `不可用（${deploy.error}）`;
   const summary = deploy.summary;
-  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，仅技能 ${summary.skillsOnly ?? 0}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
+  return `正常 ${summary.ok}，待更新 ${summary.stale}，漂移 ${summary.drift}，缺失 ${summary.missing}，未部署 ${summary.notDeployed}，未安装 ${summary.notInstalled}，预留 ${summary.disabled}，版本阻止 ${summary.versionBlocked ?? 0}，其他 ${summary.manual}`;
 }
 
 function diagnoseLogLabel(log) {
@@ -1102,7 +1206,7 @@ export function renderSettings(result) {
         tool.enabled ? '是' : '否',
         tool.installed ? '是' : '否',
         versionSummary(tool),
-        entryPathLabel(tool.entryPath),
+        tool.entryPath,
         tool.entryExists ? (tool.usingFallback ? '是（备选）' : '是') : '否',
         tool.skillsDir ?? '—',
         overrideSummary(tool.overrides)
@@ -1210,7 +1314,7 @@ export function renderStatus(result) {
     target.name,
     target.label,
     target.recorded ? '有' : '无',
-    entryPathLabel(target.entryPath)
+    target.entryPath
   ]);
 
   const lines = [
@@ -1226,7 +1330,7 @@ export function renderStatus(result) {
     '',
     table(['工具', '状态', '记录', '入口'], rows),
     '',
-    `汇总：正常 ${result.summary.ok}，待更新 ${result.summary.stale}，漂移 ${result.summary.drift}，缺失 ${result.summary.missing}，未部署 ${result.summary.notDeployed}，未安装 ${result.summary.notInstalled}，预留 ${result.summary.disabled}，仅技能 ${result.summary.skillsOnly ?? 0}，版本阻止 ${result.summary.versionBlocked ?? 0}，其他 ${result.summary.manual}`
+    `汇总：正常 ${result.summary.ok}，待更新 ${result.summary.stale}，漂移 ${result.summary.drift}，缺失 ${result.summary.missing}，未部署 ${result.summary.notDeployed}，未安装 ${result.summary.notInstalled}，预留 ${result.summary.disabled}，版本阻止 ${result.summary.versionBlocked ?? 0}，其他 ${result.summary.manual}`
   ];
 
   return lines.filter((line) => line !== null).join('\n');
@@ -1262,10 +1366,6 @@ export function renderHelp(actions) {
   ].join('\n');
 }
 
-function entryPathLabel(value) {
-  return value || '（无用户级文件入口）';
-}
-
 function actionLabel(action) {
   return (
     {
@@ -1273,8 +1373,9 @@ function actionLabel(action) {
       'append-block': '追加块',
       'insert-block': '插入块',
       'update-block': '更新块',
+      'create-profile': '新建引导文件',
+      'update-profile': '更新引导文件',
       unchanged: '无需变更',
-      'skills-only': '仅技能',
       manual: '需人工',
       'skip-not-installed': '未安装',
       'skip-unsupported': '不接入',
@@ -1291,7 +1392,6 @@ function summaryLabel(summary) {
     `插入 ${summary.insert ?? 0}`,
     `更新 ${summary.update}`,
     `无变化 ${summary.unchanged}`,
-    `仅技能 ${summary.skillsOnly ?? 0}`,
     `需人工 ${summary.manual}`,
     `版本阻止 ${summary.versionBlocked ?? 0}`,
     `跳过 ${summary.skipped}`
@@ -1321,26 +1421,13 @@ function globalActionLabel(action) {
   );
 }
 
-function profileStatusLabel(status) {
-  return (
-    {
-      create: '[新建]',
-      update: '[更新]',
-      created: '[已创建]',
-      updated: '[已更新]',
-      unchanged: '[无变化]',
-      conflict: '[冲突]',
-      blocked: '[受阻]',
-      failed: '[失败]'
-    }[status] ?? `[${status}]`
-  );
-}
-
 function skillStatusLabel(status) {
   return (
     {
       'create-junction': '[新建]',
       'replace-junction': '[已重建]',
+      'remove-junction': '[将移除]',
+      removed: '[已移除]',
       'create-directory': '[新建]',
       created: '[已创建]',
       unchanged: '[无变化]',

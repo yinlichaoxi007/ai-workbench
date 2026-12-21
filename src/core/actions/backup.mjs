@@ -105,7 +105,7 @@ function createBackups(ctx, params) {
     const summary = {
       created: results.filter((item) => item.status === 'created').length,
       missing: results.filter((item) => item.status === 'missing').length,
-      skipped: results.filter((item) => item.status === 'skipped').length,
+      noBackup: results.filter((item) => item.status === 'no-backup').length,
       failed: results.filter((item) => item.status === 'failed').length,
       total: results.length
     };
@@ -158,9 +158,9 @@ function createToolBackup(repoRoot, tool, now) {
   if (tool.entry.strategy === 'skills-only') {
     return {
       ...base,
-      status: 'skipped',
+      status: 'no-backup',
       backup: null,
-      reason: '没有用户级文件入口，无需备份；技能 junction 指向仓库，不产生备份'
+      reason: '仅技能目标，无用户级入口，无需备份'
     };
   }
 
@@ -403,7 +403,9 @@ function restoreEntry(ctx, params, { toolId, stamp }) {
     );
   }
   if (tool.entry.strategy === 'skills-only') {
-    throw new Error(`目标 ${tool.name} 没有用户级文件入口，没有可恢复的入口备份。`);
+    throw new Error(
+      '仅技能目标不支持备份恢复；技能 junction 与本机引导文件由部署管理，规则通过项目 AGENTS.md 挂载。'
+    );
   }
   if (!stamp || !/^[0-9A-Za-z][0-9A-Za-z-]*$/.test(stamp)) {
     throw new Error(

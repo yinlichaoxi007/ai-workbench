@@ -2,20 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile } from './fs-safe.mjs';
 import { toPosixPath } from './paths.mjs';
+import { normalizeRuleScope } from './rule-sources.mjs';
 import { normalizeSkillScope } from './skill-sources.mjs';
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 
 /**
- * 新建规则文件，并登记到 00-index.md 的阅读顺序和文件职责表。
+ * 新建规则文件。仓库规则自动编号并登记 00-index.md；
+ * 本机规则写到 local/rules/，不编号、不登记索引，构建时由入口自动列出。
  * @param {string} repoRoot 仓库根目录
- * @param {{slug?: string, title?: string, dryRun?: boolean}} params 规则参数
+ * @param {{slug?: string, title?: string, scope?: string, dryRun?: boolean}} params 规则参数
  * @returns {object} 创建结果
  */
 export function createRule(repoRoot, params = {}) {
   const slug = String(params.slug ?? '').trim();
   assertSlug(slug, '规则');
+  const scope = normalizeRuleScope(params.scope);
+  if (scope === 'local') return createLocalRule(repoRoot, slug, params);
 
   const rulesDir = path.join(repoRoot, 'content', 'rules');
   if (!fs.existsSync(rulesDir)) {
@@ -64,11 +68,46 @@ export function createRule(repoRoot, params = {}) {
   return {
     subcommand: 'new-rule',
     dryRun,
+    scope: 'repo',
     file: toPosixPath(path.relative(repoRoot, path.join(rulesDir, fileName))),
     path: path.join(rulesDir, fileName),
     indexFile: toPosixPath(path.relative(repoRoot, indexPath)),
     readingOrderUpdated: updated.readingOrder,
     dutyTableUpdated: updated.dutyTable,
+    content
+  };
+}
+
+function createLocalRule(repoRoot, slug, params) {
+  if (/^\d{2}-/.test(slug)) {
+    throw new Error('本机规则名称不要使用两位编号前缀，编号只用于仓库规则');
+  }
+
+  const rulesDir = path.join(repoRoot, 'local', 'rules');
+  const fileName = `${slug}.md`;
+  const filePath = path.join(rulesDir, fileName);
+  if (fs.existsSync(filePath)) {
+    throw new Error(`规则已存在：local/rules/${fileName}`);
+  }
+
+  const title = singleLine(params.title) || slug;
+  const content = ruleTemplate(title);
+  const dryRun = params.dryRun === true;
+
+  if (!dryRun) {
+    fs.mkdirSync(rulesDir, { recursive: true });
+    atomicWriteFile(filePath, content, 'utf8');
+  }
+
+  return {
+    subcommand: 'new-rule',
+    dryRun,
+    scope: 'local',
+    file: toPosixPath(path.relative(repoRoot, filePath)),
+    path: filePath,
+    indexFile: null,
+    readingOrderUpdated: false,
+    dutyTableUpdated: false,
     content
   };
 }
@@ -170,7 +209,14 @@ function skillTemplate(name, title, description) {
   ].join('\n');
 }
 
-function updateIndex(indexText, fileName, title) {
+/**
+ * 把规则登记到 00-index.md 的阅读顺序与文件职责表。
+ * @param {string} indexText 索引正文
+ * @param {string} fileName 规则文件名
+ * @param {string} title 规则标题
+ * @returns {{text: string, readingOrder: boolean, dutyTable: boolean}} 更新结果
+ */
+export function insertRuleInIndex(indexText, fileName, title) {
   const newline = indexText.includes('\r\n') ? '\r\n' : '\n';
   const lines = indexText.split(/\r?\n/);
   const readingOrder = insertReadingOrder(lines, fileName, title);
@@ -181,6 +227,45 @@ function updateIndex(indexText, fileName, title) {
     readingOrder,
     dutyTable
   };
+}
+
+/**
+ * 从 00-index.md 移除规则的阅读顺序条目与文件职责行，必要时重新编号。
+ * @param {string} indexText 索引正文
+ * @param {string} fileName 规则文件名
+ * @returns {{text: string, removedReadingOrder: boolean, removedDutyTable: boolean}} 更新结果
+ */
+export function removeRuleFromIndex(indexText, fileName) {
+  const newline = indexText.includes('\r\n') ? '\r\n' : '\n';
+  const lines = indexText.split(/\r?\n/);
+  const needle = `\`${fileName}\``;
+  const kept = [];
+  let removedReadingOrder = false;
+  let removedDutyTable = false;
+
+  for (const line of lines) {
+    if (line.includes(needle)) {
+      if (/^\d+\.\s+/.test(line)) removedReadingOrder = true;
+      else removedDutyTable = true;
+      continue;
+    }
+    kept.push(line);
+  }
+
+  if (removedReadingOrder) {
+    const start = findHeading(kept, '## 阅读顺序');
+    if (start !== -1) renumberList(kept, start);
+  }
+
+  return {
+    text: kept.join(newline),
+    removedReadingOrder,
+    removedDutyTable
+  };
+}
+
+function updateIndex(indexText, fileName, title) {
+  return insertRuleInIndex(indexText, fileName, title);
 }
 
 function insertReadingOrder(lines, fileName, title) {

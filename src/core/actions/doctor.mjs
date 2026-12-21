@@ -9,7 +9,6 @@ import { countTextStats } from '../lib/memory-block.mjs';
 import { resolvePath } from '../lib/paths.mjs';
 import { inspectRecordedProject } from '../lib/projects.mjs';
 import { planSkillJunctions } from '../lib/skills-junction.mjs';
-import { planSkillProfile } from '../lib/skill-profile.mjs';
 import { readState } from '../lib/state.mjs';
 import { loadTargets } from '../lib/target-registry.mjs';
 import { run as runStatus } from './status.mjs';
@@ -269,34 +268,7 @@ function globalCheck(ctx) {
 
 function skillsCheck(ctx) {
   try {
-    const tools = loadTargets(ctx.repoRoot, { hostname: ctx.hostname });
-    const plan = planSkillJunctions(ctx.repoRoot, tools);
-    const machine = loadMachine(ctx.repoRoot, ctx.hostname);
-    const profiles = tools
-      .filter(
-        (tool) =>
-          tool.entry.strategy === 'skills-only' &&
-          tool.enabled &&
-          (tool.installed || tool.custom)
-      )
-      .map((tool) => ({
-        tool,
-        profile: planSkillProfile(tool, { repoRoot: ctx.repoRoot, machine })
-      }))
-      .filter((entry) => entry.profile);
-
-    const profileFailures = profiles
-      .filter(({ profile }) => ['conflict', 'blocked'].includes(profile.action))
-      .map(({ tool, profile }) => `${tool.name}：${profile.reason}`);
-    if (profileFailures.length > 0) {
-      return {
-        id: 'skills',
-        title: '技能 junction',
-        status: 'fail',
-        detail: profileFailures.join('；')
-      };
-    }
-
+    const plan = planSkillJunctions(ctx.repoRoot, loadTargets(ctx.repoRoot, { hostname: ctx.hostname }));
     if (plan.skills.length === 0) {
       return { id: 'skills', title: '技能 junction', status: 'pass', detail: '暂无自建技能' };
     }
@@ -320,18 +292,12 @@ function skillsCheck(ctx) {
     }
 
     const pendingTool = plan.tools.some((tool) => tool.action === 'create-directory');
-    const profilePending = profiles
-      .filter(({ profile }) => profile.action === 'create' || profile.action === 'update')
-      .map(({ tool }) => `${tool.name}：本机引导文件待写入`);
-    if (plan.summary.create > 0 || pendingTool || profilePending.length > 0) {
+    if (plan.summary.create > 0 || pendingTool) {
       return {
         id: 'skills',
         title: '技能 junction',
         status: 'pending',
-        detail: [
-          `${plan.skills.length} 个技能，${plan.summary.create} 个 junction 待创建`,
-          ...profilePending
-        ].join('；') + '，运行 aiwb deploy --apply'
+        detail: `${plan.skills.length} 个技能，${plan.summary.create} 个 junction 待创建，运行 aiwb deploy --apply`
       };
     }
 
@@ -340,9 +306,7 @@ function skillsCheck(ctx) {
       id: 'skills',
       title: '技能 junction',
       status: 'pass',
-      detail: `${plan.skills.length} 个技能已接入 ${readyTools} 个工具${
-        profiles.length > 0 ? `，${profiles.length} 个本机引导文件就位` : ''
-      }`
+      detail: `${plan.skills.length} 个技能已接入 ${readyTools} 个工具`
     };
   } catch (error) {
     return { id: 'skills', title: '技能 junction', status: 'fail', detail: error.message };

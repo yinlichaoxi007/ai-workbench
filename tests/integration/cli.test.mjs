@@ -135,8 +135,8 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
 
   const data = JSON.parse(result.stdout);
   assert.equal(data.dryRun, true);
-  assert.equal(data.targets.length, toolCount);
-  assert.equal(data.summary.total, toolCount);
+  assert.equal(data.targets.filter((target) => !target.custom).length, toolCount);
+  assert.equal(data.summary.total, data.targets.length);
   assert.equal(data.summary.manual, 0);
 
   const allowed = new Set([
@@ -144,9 +144,10 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
     'append-block',
     'insert-block',
     'update-block',
+    'create-profile',
+    'update-profile',
     'unchanged',
     'manual',
-    'skills-only',
     'skip-not-installed',
     'skip-unsupported',
     'skip-disabled'
@@ -158,13 +159,6 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   const qoder = data.targets.find((target) => target.id === 'qoder-cn');
   assert.ok(qoder);
   assert.match(qoder.entryPath, /\.qoder-cn[\\/]AGENTS\.md$/);
-  const doubao = data.targets.find((target) => target.id === 'doubao-work');
-  assert.ok(doubao);
-  assert.equal(doubao.action, 'skills-only');
-  assert.equal(doubao.entryPath, null);
-  assert.ok(doubao.profile);
-  assert.ok(['create', 'update', 'unchanged', 'conflict'].includes(doubao.profile.action));
-  assert.ok(doubao.profile.path.endsWith(path.join('.aiwb', 'profile.md')));
   assert.ok(
     qoder.deployedContentHash === null || /^sha256:[0-9a-f]{64}$/.test(qoder.deployedContentHash)
   );
@@ -175,11 +169,10 @@ test('deploy --dry-run 输出完整预演且不写外部文件', machineSkip, ()
   for (const required of ['aiwb', 'work-summary']) {
     assert.ok(repoSkillNames.includes(required), `预演缺少仓库技能 ${required}`);
   }
-  assert.equal(data.skills.tools.length, toolCount);
+  assert.equal(data.skills.tools.filter((tool) => !tool.custom).length, toolCount);
   const qoderSkills = data.skills.tools.find((tool) => tool.id === 'qoder-cn');
   assert.ok(['create-directory', 'ready'].includes(qoderSkills.action));
-  // 本机可能已有用户自建的同名技能，预演应报告 conflict 而不是强行覆盖。
-  assert.ok(['create-junction', 'unchanged', 'conflict'].includes(qoderSkills.links[0].action));
+  assert.ok(['create-junction', 'unchanged'].includes(qoderSkills.links[0].action));
 });
 
 test('deploy --apply 与 --dry-run 互斥', () => {
@@ -271,13 +264,11 @@ test('deploy --apply 为 skills-only 目标写本机引导文件，重复执行�
   assert.equal(first.status, 0, first.stderr);
   const data = JSON.parse(first.stdout);
   assert.equal(data.apply.ok, true);
-  assert.equal(data.apply.skillsOnly, 1);
-  assert.equal(data.apply.profileCreated, 1);
   const doubao = data.targets.find((target) => target.id === 'doubao-work');
-  assert.equal(doubao.action, 'skills-only');
-  assert.equal(doubao.profile.action, 'create');
-  assert.equal(doubao.profile.applyStatus, 'created');
-  assert.equal(doubao.profile.path, profilePath);
+  assert.equal(doubao.strategy, 'skills-only');
+  assert.equal(doubao.action, 'create-profile');
+  assert.equal(doubao.applyStatus, 'written');
+  assert.equal(doubao.entryPath, profilePath);
 
   const text = fs.readFileSync(profilePath, 'utf8');
   assert.match(text, /仓库：/);
@@ -296,14 +287,17 @@ test('deploy --apply 为 skills-only 目标写本机引导文件，重复执行�
   assert.equal(second.status, 0, second.stderr);
   const again = JSON.parse(second.stdout);
   assert.equal(again.apply.ok, true);
-  assert.equal(again.apply.profileUnchanged, 1);
+  const doubaoAgain = again.targets.find((target) => target.id === 'doubao-work');
+  assert.equal(doubaoAgain.action, 'unchanged');
+  assert.equal(doubaoAgain.applyStatus, 'unchanged');
   assert.equal(fs.readFileSync(profilePath, 'utf8'), text);
 
   const uninstall = runSandboxCli(sandbox, ['uninstall', '--tool', 'doubao-work', '--apply', '--json']);
   assert.equal(uninstall.status, 0, uninstall.stderr);
   const removed = JSON.parse(uninstall.stdout);
   assert.equal(removed.apply.ok, true);
-  assert.equal(removed.skills.summary.profileRemoved, 1);
+  const removedTarget = removed.targets.find((target) => target.id === 'doubao-work');
+  assert.equal(removedTarget.applyStatus, 'deleted');
   assert.equal(fs.existsSync(profilePath), false);
   assert.equal(fs.existsSync(path.join(skillsDir, 'aiwb')), false);
   assert.equal(fs.existsSync(path.join(skillsDir, 'work-summary')), false);
@@ -1017,7 +1011,7 @@ test('backup create 主动备份现有入口且不改动入口文件', machineSk
   assert.equal(empty.status, 0, empty.stderr);
   const emptyResult = JSON.parse(empty.stdout);
   assert.equal(emptyResult.summary.created, 0);
-  assert.equal(emptyResult.summary.missing, 7);
+  assert.equal(emptyResult.summary.missing, 8);
   assert.equal(emptyResult.summary.failed, 0);
   assert.equal(fs.existsSync(path.join(sandbox.repo, 'state', 'backups')), false);
 
@@ -1029,7 +1023,7 @@ test('backup create 主动备份现有入口且不改动入口文件', machineSk
   const created = JSON.parse(createdRun.stdout);
   assert.equal(created.subcommand, 'create');
   assert.equal(created.summary.created, 1);
-  assert.equal(created.summary.missing, 6);
+  assert.equal(created.summary.missing, 7);
   assert.equal(created.ok, true);
 
   const qoder = created.tools.find((tool) => tool.id === 'qoder-cn');
@@ -1462,11 +1456,323 @@ test('content 列表、读取、预演、保存与新建会写回并重建构建
   assert.equal(JSON.parse(lint.stdout).ok, true);
 });
 
+test('content new-rule --local 写入本机规则目录并进入入口', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+
+  const created = runSandboxCli(sandbox, [
+    'content',
+    'new-rule',
+    'local-notes',
+    '--local',
+    '--title',
+    '本机备注',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(created.status, 0, created.stderr);
+  const newRule = JSON.parse(created.stdout);
+  assert.equal(newRule.scope, 'local');
+  assert.equal(newRule.file, 'local/rules/local-notes.md');
+  assert.equal(newRule.indexFile, null);
+  assert.equal(newRule.readingOrderUpdated, false);
+  assert.equal(newRule.build.rebuilt, true);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'local-notes.md')), true);
+
+  const indexText = fs.readFileSync(
+    path.join(sandbox.repo, 'content', 'rules', '00-index.md'),
+    'utf8'
+  );
+  assert.equal(indexText.includes('local-notes'), false);
+  const entryPath = path.join(sandbox.repo, 'dist', 'ENTRY.md');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /## 本机规则/);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /`local\/rules\/local-notes\.md`：本机备注/);
+
+  const listed = JSON.parse(runSandboxCli(sandbox, ['content', 'list', '--json']).stdout);
+  const rule = listed.rules.find((item) => item.name === 'local-notes');
+  assert.equal(rule.scope, 'local');
+  assert.equal(rule.tracked, false);
+  assert.equal(rule.indexed, true);
+
+  const read = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', 'local-notes', '--json']).stdout
+  );
+  assert.equal(read.scope, 'local');
+  assert.equal(read.file, 'local/rules/local-notes.md');
+
+  const next = `${read.content.trimEnd()}\n- 本机路径：D:\\project\\demo；只在本机生效。\n`;
+  const contentFile = path.join(sandbox.repo, '_tmp-local-rule.md');
+  fs.writeFileSync(contentFile, next, 'utf8');
+  const saved = runSandboxCli(sandbox, [
+    'content',
+    'save',
+    'rule',
+    'local-notes',
+    '--content-file',
+    contentFile,
+    '--expected-hash',
+    read.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).status, 'applied');
+  assert.equal(
+    fs.readFileSync(path.join(sandbox.repo, 'local', 'rules', 'local-notes.md'), 'utf8'),
+    next
+  );
+
+  const current = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', 'local-notes', '--json']).stdout
+  );
+  const disabled = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'rule',
+    'local-notes',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    current.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(disabled.status, 0, disabled.stderr);
+  assert.equal(JSON.parse(disabled.stdout).status, 'applied');
+  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('local-notes'), false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+});
+
+test('content promote 本机规则与技能迁移到仓库并删除本地副本', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+
+  const createdRule = runSandboxCli(sandbox, [
+    'content',
+    'new-rule',
+    'promote-rule',
+    '--local',
+    '--title',
+    '迁移规则',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(createdRule.status, 0, createdRule.stderr);
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.target.file, 'content/rules/05-promote-rule.md');
+  assert.equal(plan.canApply, true);
+  assert.equal(plan.manualReview.items.length, 7);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, plan.target.file)), false);
+
+  const previewText = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule'
+  ]);
+  assert.equal(previewText.status, 0, previewText.stderr);
+  assert.match(previewText.stdout, /人工确认清单/);
+  assert.match(previewText.stdout, /客户与项目/);
+  assert.match(previewText.stdout, /--confirm-manual/);
+
+  const unconfirmed = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(unconfirmed.status, 2, unconfirmed.stderr);
+  assert.equal(JSON.parse(unconfirmed.stdout).status, 'manual-review');
+  assert.equal(fs.existsSync(path.join(sandbox.repo, plan.target.file)), false);
+
+  const applied = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'promote-rule',
+    '--apply',
+    '--confirm-manual',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'applied');
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'content', 'rules', '05-promote-rule.md')), true);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'rules', 'promote-rule.md')), false);
+  assert.match(
+    fs.readFileSync(path.join(sandbox.repo, 'content', 'rules', '00-index.md'), 'utf8'),
+    /05-promote-rule\.md/
+  );
+  assert.equal(result.log.recorded, 1);
+
+  const skill = runSandboxCli(sandbox, [
+    'content',
+    'new-skill',
+    'promote-skill',
+    '--local',
+    '--description',
+    '当需要验证本机技能迁移流程时使用',
+    '--build',
+    '--json'
+  ]);
+  assert.equal(skill.status, 0, skill.stderr);
+
+  const skillApplied = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'skill',
+    'promote-skill',
+    '--apply',
+    '--confirm-manual',
+    '--json'
+  ]);
+  assert.equal(skillApplied.status, 0, skillApplied.stderr);
+  assert.equal(
+    fs.existsSync(path.join(sandbox.repo, 'content', 'skills', 'promote-skill', 'SKILL.md')),
+    true
+  );
+  assert.equal(fs.existsSync(path.join(sandbox.repo, 'local', 'skills', 'promote-skill')), false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+});
+
+test('content promote 脱敏命中时预演阻止且不写入', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const localDir = path.join(sandbox.repo, 'local', 'rules');
+  fs.mkdirSync(localDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(localDir, 'sensitive-rule.md'),
+    '# 敏感规则\n\n- 路径：D:\\project\\demo\n- password=abc12345\n',
+    'utf8'
+  );
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'sensitive-rule',
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.canApply, false);
+  assert.equal(plan.audit.blocking, 2);
+  assert.deepEqual(
+    plan.audit.findings.map((item) => item.type).sort(),
+    ['令牌或密钥', '盘符绝对路径']
+  );
+
+  const blocked = runSandboxCli(sandbox, [
+    'content',
+    'promote',
+    'rule',
+    'sensitive-rule',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(blocked.status, 0, blocked.stderr);
+  assert.equal(JSON.parse(blocked.stdout).status, 'blocked');
+  assert.equal(fs.existsSync(path.join(localDir, 'sensitive-rule.md')), true);
+  assert.equal(
+    fs.existsSync(path.join(sandbox.repo, 'content', 'rules', '05-sensitive-rule.md')),
+    false
+  );
+});
+
+test('content status 停用技能后入口不再列出，可重新启用', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
+
+  const read = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+  );
+  const entryPath = path.join(sandbox.repo, 'dist', 'ENTRY.md');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+
+  const preview = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    read.fileHash,
+    '--json'
+  ]);
+  assert.equal(preview.status, 0, preview.stderr);
+  const previewed = JSON.parse(preview.stdout);
+  assert.equal(previewed.status, 'preview');
+  assert.equal(previewed.canApply, true);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+
+  const applied = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'deprecated',
+    '--expected-hash',
+    read.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const result = JSON.parse(applied.stdout);
+  assert.equal(result.status, 'applied');
+  assert.equal(result.build.rebuilt, true);
+  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('work-summary'), false);
+
+  const listed = JSON.parse(runSandboxCli(sandbox, ['content', 'list', '--json']).stdout);
+  const skill = listed.skills.find((item) => item.name === 'work-summary');
+  assert.equal(skill.status, 'deprecated');
+  assert.equal(skill.active, false);
+
+  const lint = runSandboxCli(sandbox, ['content', 'lint', '--json']);
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(JSON.parse(lint.stdout).ok, true);
+
+  const current = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+  );
+  assert.equal(current.status, 'deprecated');
+  const enabled = runSandboxCli(sandbox, [
+    'content',
+    'status',
+    'skill',
+    'work-summary',
+    '--status',
+    'active',
+    '--expected-hash',
+    current.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(enabled.status, 0, enabled.stderr);
+  assert.equal(JSON.parse(enabled.stdout).status, 'applied');
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+});
+
 test('status 与 doctor --parity 可读取', machineSkip, () => {
   const status = runCli(['status', '--json']);
   assert.equal(status.status, 0, status.stderr);
   const statusData = JSON.parse(status.stdout);
-  assert.equal(statusData.targets.length, toolCount);
+  assert.equal(statusData.targets.filter((target) => !target.custom).length, toolCount);
 
   const doctor = runCli(['doctor', '--parity', '--json']);
   assert.equal(doctor.status, 0, doctor.stderr);
@@ -1580,6 +1886,68 @@ test('attach 不把已存在的 exclude 行记为工具添加，detach 保留该
   const detached = runSandboxCli(sandbox, ['detach', projectPath, '--apply', '--json']);
   assert.equal(detached.status, 0, detached.stderr);
   assert.match(fs.readFileSync(excludePath, 'utf8'), /^\/AGENTS\.md$/m);
+});
+
+test('attach --mode none 只记录有意不约束，不写入口，detach 只清记录', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
+
+  const projectPath = initProject(sandbox, 'delta');
+  const enterPath = path.join(projectPath, 'AGENTS.md');
+
+  const preview = JSON.parse(
+    runSandboxCli(sandbox, ['attach', projectPath, '--mode', 'none', '--json']).stdout
+  );
+  assert.equal(preview.project.mode, 'none');
+  assert.equal(preview.project.file, null);
+  assert.equal(preview.project.targetPath, null);
+  assert.equal(preview.project.action, 'record-none');
+  assert.equal(preview.project.canApply, true);
+  assert.equal(fs.existsSync(enterPath), false);
+  assert.equal(fs.existsSync(path.join(projectPath, 'AGENTS.local.md')), false);
+
+  const applied = runSandboxCli(sandbox, [
+    'attach',
+    projectPath,
+    '--mode',
+    'none',
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(applied.status, 0, applied.stderr);
+  const data = JSON.parse(applied.stdout);
+  assert.equal(data.apply.action, 'record-none');
+  assert.equal(data.project.applyStatus, 'recorded');
+  assert.equal(fs.existsSync(enterPath), false);
+
+  const state = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(state.projects[projectPath].mode, 'none');
+  assert.equal(state.projects[projectPath].file, null);
+  assert.equal(state.projects[projectPath].blockHash, null);
+
+  const scan = JSON.parse(runSandboxCli(sandbox, ['scan', '--json']).stdout);
+  const item = scan.projects.find((project) => project.path === data.project.projectPath);
+  assert.ok(item, '扫描应包含已记录的项目');
+  assert.equal(item.status, 'unconstrained');
+  assert.equal(item.label, '有意不约束');
+  assert.equal(scan.summary.unconstrained, 1);
+
+  const again = JSON.parse(
+    runSandboxCli(sandbox, ['attach', projectPath, '--mode', 'none', '--json']).stdout
+  );
+  assert.equal(again.project.action, 'unchanged');
+
+  const detachPreview = JSON.parse(
+    runSandboxCli(sandbox, ['detach', projectPath, '--json']).stdout
+  );
+  assert.equal(detachPreview.project.status, 'absent');
+  assert.equal(detachPreview.project.canApply, true);
+
+  const detached = runSandboxCli(sandbox, ['detach', projectPath, '--apply', '--json']);
+  assert.equal(detached.status, 0, detached.stderr);
+  const after = JSON.parse(fs.readFileSync(sandbox.statePath, 'utf8'));
+  assert.equal(after.projects[projectPath], undefined);
+  assert.equal(fs.existsSync(enterPath), false);
 });
 
 test('attach 默认拒绝已跟踪入口，local 与 append 可显式写入', machineSkip, (t) => {
