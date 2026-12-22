@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { lintContent } from '../../src/core/lib/content-checks.mjs';
-import { listSkills, renderSkillsIndex } from '../../src/core/lib/skills-index.mjs';
+import { listShadowedSkills, listSkills, renderSkillsIndex } from '../../src/core/lib/skills-index.mjs';
 import { createSkill } from '../../src/core/lib/scaffold.mjs';
 
 const BUILTIN_SKILL = [
@@ -67,6 +67,12 @@ function makeRepo(t, options = {}) {
     'utf8'
   );
   writeSkill(root, 'content/skills', 'aiwb', BUILTIN_SKILL);
+  writeSkill(
+    root,
+    'content/skills',
+    'work-summary',
+    ['---', 'name: work-summary', 'description: 梳理工作内容与周报月报时使用。', 'builtin: true', '---', '', '# 工作总结', ''].join('\n')
+  );
 
   if (options.repoSkill !== false) {
     writeSkill(root, 'content/skills', 'repo-skill', options.repoSkill ?? REPO_SKILL);
@@ -84,7 +90,7 @@ test('本机技能与仓库技能一并列出，来源可区分', (t) => {
 
   assert.deepEqual(
     skills.map((skill) => skill.name),
-    ['aiwb', 'local-only', 'repo-skill']
+    ['aiwb', 'local-only', 'repo-skill', 'work-summary']
   );
   assert.equal(skills.find((skill) => skill.name === 'local-only').scope, 'local');
   assert.equal(skills.find((skill) => skill.name === 'local-only').tracked, false);
@@ -98,18 +104,35 @@ test('缺少 local/skills 时只列仓库技能', (t) => {
 
   assert.deepEqual(
     skills.map((skill) => skill.name),
-    ['aiwb', 'repo-skill']
+    ['aiwb', 'repo-skill', 'work-summary']
   );
 });
 
-test('同名技能以仓库版本为准', (t) => {
+test('同名技能以本机版本为准并给出覆盖提醒', (t) => {
   const root = makeRepo(t, { localSkill: LOCAL_SKILL });
   writeSkill(root, 'local/skills', 'repo-skill', LOCAL_SKILL.replace('local-only', 'repo-skill'));
 
   const skills = listSkills(root);
   const hit = skills.filter((skill) => skill.name === 'repo-skill');
   assert.equal(hit.length, 1);
-  assert.equal(hit[0].scope, 'repo');
+  assert.equal(hit[0].scope, 'local');
+  assert.equal(hit[0].overridesBuiltin, true);
+
+  const shadowed = listShadowedSkills(root);
+  assert.equal(shadowed.length, 1);
+  assert.equal(shadowed[0].name, 'repo-skill');
+  assert.equal(shadowed[0].builtin.scope, 'repo');
+  assert.equal(shadowed[0].local.scope, 'local');
+
+  const index = renderSkillsIndex(skills);
+  assert.match(index, /本机版，覆盖同名内置/);
+
+  const lint = lintContent(root);
+  assert.equal(lint.ok, true);
+  assert.equal(
+    lint.warnings.some((item) => item.message.includes('本机技能“repo-skill”与内置技能同名')),
+    true
+  );
 });
 
 test('入口索引标注本机专用技能', (t) => {

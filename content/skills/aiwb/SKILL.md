@@ -6,7 +6,7 @@ builtin: true
 
 # AI 工作台维护
 
-本技能属于工作台自身，内置且受保护：不要删除目录，也不要把 `builtin` 改成 `false`。需要调整时通过仓库修改，并重新执行 `content lint`、`build` 和 `deploy --apply`。
+本技能属于工作台自身，内置且受保护：不要删除目录，也不要把 `builtin` 改成 `false`。`content/` 下的规则、技能与入口模板整体属于内置内容，只能编辑或重置为默认，不能停用、不能删除；本机内容放 `local/`。需要调整时通过仓库修改，并重新执行 `content lint`、`build` 和 `deploy --apply`。
 
 ## 何时使用
 
@@ -29,10 +29,11 @@ builtin: true
 
 - 首次初始化：按仓库根目录 `AGENTS.md` 的“首次初始化（新机器）”和 `docs/onboarding.md` 执行。开场先讲解本机档案、写入范围、备份回滚、版本要求与首次部署前技能不可用，展示初始化/部署待办清单；再只读盘点并生成候选档案，逐项确认后才写入，运行 `build`、`detect --json`。之后询问用户选择 CLI 或 GUI 部署：CLI 由 AI 运行 `deploy --dry-run`，用户确认后再 `deploy --apply`；GUI 启动 `gui --open` 后指导用户在“部署”页选择目标、预演、勾选确认并点“执行部署”，AI 不代替用户点击。最后运行 `status`、`doctor` 并给出验收与后续维护指导。首次初始化时本技能尚未部署，不要等待它被自动发现。
 - 校验内容：`aiwb content lint`。
-- 查看与编辑：`aiwb content list` 列出规则与技能（含启用/停用状态与仓库/本机来源），`aiwb content read <rule|skill> <名称>` 读取正文与哈希；修改后用 `aiwb content save <rule|skill> <名称> --content-file <路径>` 预演，确认后加 `--expected-hash <读取时的哈希> --apply` 写入并重建构建。规则分两类来源：`content/rules/` 是仓库规则（带两位编号、登记 `00-index.md`，随仓库分发）；`local/rules/` 是本机补充规则（不编号、不登记索引，`local/` 整目录被忽略），构建时自动列入入口的「本机规则」小节，与仓库规则冲突时以本机规则为准。同名不会混用：本机规则名不带两位编号。
-- 停用与启用：`aiwb content status <rule|skill> <名称> --status active|deprecated` 先预演，确认后加 `--expected-hash <读取时的哈希> --apply`。状态写在 frontmatter 的 `status`，停用的技能不再进入入口与 junction，部署时移除残留的工作台 junction；停用的仓库规则同步从 `00-index.md` 移除，重新启用时补回；停用的本机规则直接从入口的「本机规则」小节消失。`00-index.md` 与内置技能 `aiwb` 不能停用。判断是否该停用：长期没被调用、模型已能自行处理、或只服务已废弃流程的内容优先停用；停用不删除文件。
+- 查看与编辑：`aiwb content list` 列出规则与技能（含启用/停用状态、内置/本机与覆盖提醒），`aiwb content read <rule|skill> <名称> [--scope repo|local]` 读取正文与哈希；修改后用 `aiwb content save <rule|skill> <名称> --content-file <路径>` 预演，确认后加 `--expected-hash <读取时的哈希> --apply` 写入并重建构建。`content/` 下的规则、技能与入口模板均为内置：可编辑、可重置为默认，但不能停用、不能删除；`local/` 下的规则与技能为本机内容：可编辑、可停用、可删除。规则分两类来源：`content/rules/` 是内置仓库规则（带两位编号、登记 `00-index.md`，随仓库分发）；`local/rules/` 是本机补充规则（不编号、不登记索引，`local/` 整目录被忽略），构建时自动列入入口的「本机规则」小节，与仓库规则冲突时以本机规则为准。同名不会混用：本机规则名不带两位编号。
+- 停用与启用：`aiwb content status <rule|skill> <名称> [--scope repo|local] --status active|deprecated` 先预演，确认后加 `--expected-hash <读取时的哈希> --apply`。只有本机（`local/`）规则与技能可以停用；内置内容与 `00-index.md` 不能停用。状态写在 frontmatter 的 `status`，停用的技能不再进入入口与 junction，部署时移除残留的工作台 junction；停用的本机规则直接从入口的「本机规则」小节消失。判断是否该停用：长期没被调用、模型已能自行处理、或只服务已废弃流程的本机内容优先停用；停用不删除文件。
+- 删除与重置：`aiwb content delete <rule|skill> <名称> --scope local` 删除本机内容（默认预演，`--apply` 需带哈希；自动备份到 `state/content-trash/` 并重建构建）；`aiwb content reset <rule|skill|template> <名称> --scope repo` 把内置内容恢复为仓库 `content-defaults/` 中的默认基准（自动备份到 `state/content-backups/` 并重建构建）。内置内容不能删除；本机内容没有默认基准，不能重置。同名技能以本机版（`local/skills/`）优先，构建、入口与部署跳过内置版，并在 `content lint`、`deploy`、`doctor` 中提醒。
 - 新增规则：`aiwb content new-rule <slug> --title "标题"`，再补正文；加 `--build` 会立即重建构建。只在本机生效的规则加 `--local` 建到 `local/rules/`（不编号、不登记索引、不进仓库）；本机规则允许写盘符路径，仓库规则不允许。
-- 迁移到仓库：`aiwb content promote <rule|skill> <名称>` 先预演本机内容迁到 `content/` 的目标位置、规则编号与索引变更、技能整目录文件、脱敏命中、人工确认清单与将删除的本地副本；逐项确认客户/项目、内部系统、他人信息、图片截图、二进制附件、未识别凭据、业务数据七类盲区后，加 `--apply --confirm-manual` 执行。只有脱敏零阻断、目标不存在、内容启用时才写入，成功后删除本地副本并重建，失败回滚。脱敏阻断盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌和私钥块，IP 与疑似 UUID 只提醒，且只报告不自动改写；命中后先改 `local/` 正文再重跑。技能迁移后还要 `deploy --apply` 让 junction 指向新位置。迁移只提供 CLI，GUI 不开放。
+- 迁移到仓库：`aiwb content promote <rule|skill> <名称>` 先预演本机内容迁到 `content/` 的目标位置、规则编号与索引变更、技能整目录文件、脱敏命中、人工确认清单与将删除的本地副本；逐项确认客户/项目、内部系统、他人信息、图片截图、二进制附件、未识别凭据、业务数据七类盲区后，加 `--apply --confirm-manual` 执行。只有脱敏零阻断、目标不存在、内容启用时才写入，成功后删除本地副本并重建，失败回滚。迁移进 `content/` 后即成为内置内容，不能再停用或删除；若需要支持“重置为默认”，同步把正文放入 `content-defaults/` 作为基准。脱敏阻断盘符/UNC 路径、主机名、用户名、邮箱、手机号、令牌和私钥块，IP 与疑似 UUID 只提醒，且只报告不自动改写；命中后先改 `local/` 正文再重跑。技能迁移后还要 `deploy --apply` 让 junction 指向新位置。迁移只提供 CLI，GUI 不开放。
 - 新增技能：`aiwb content new-skill <name> --description "触发场景"`，再补正文；加 `--local` 建到 `local/skills/`（本机专用，不进仓库），加 `--build` 会立即重建构建。技能分两类来源：`content/skills/` 随仓库分发给其他用户，`local/skills/` 只在本机使用（`local/` 整目录被忽略）。判定标准是**业务场景是否通用**，不是正文里有没有本机路径；进仓库要慎重，拿不准先放本机。两类技能都不写盘符绝对路径，本机地址与路径一律从机器档案取。
 - 构建：`aiwb build`；只检查：`aiwb build --check`。
 - 部署预演：`aiwb deploy --dry-run`，或在 GUI 部署页点“预演”；预演只读。
@@ -54,7 +55,7 @@ builtin: true
 - 本机设置：`aiwb settings show` 查看；`aiwb settings set <键>=<值>` 或 `aiwb settings unset <键>` 修改，默认只预演，确认后加 `--apply`。支持 `backupRetention`、`guiPort`、`env.<名称>`、`tools.<id>.enabled/version/configRoot/entryPath/skillsDir` 与 `customTools.<id>.<字段>`；设置里的 `env` 优先于进程环境变量，路径支持 `${NAME}` 与 `%NAME%`。
 - 版本要求：`tools.<id>.version` 或 `customTools.<id>.version` 可选，留空表示不核对；支持精确版本、比较条件（`<`、`>`、`<=`、`>=`、`<>`）、逗号（同时满足，优先级高于 `||`）、`||`（任一满足）与英文括号，忽略大小写与 `v` 前缀。比较条件按数字分段比较，检测值无法按数字解析时按无法核对阻止。填写后部署预演与执行、合并、备份恢复和技能 junction 会先核对实际版本；不符或无法检测时部署跳过该目标并继续其他目标（CLI 退出码 2），合并与恢复阻止，恢复可用 `--force`，卸载不受影响。安装目录不在标准位置时，在 `env` 中定义 `AIWB_TRAE_CN_HOME`、`AIWB_CODEBUDDY_HOME`、`AIWB_WORKBUDDY_HOME` 指向安装根目录。
 - 自定义工具：工作台未内置的工具可用 `customTools.<id>` 登记，必填 `name`、`configRoot`；`strategy: "skills-only"` 时必填 `skillsDir`、免填 `entryPath`，其余策略必填 `entryPath`；可设 `format`、`frontmatter`、`version`、`enabled`。登记后可用 `deploy --tool <id>` 单独部署，配置目录不存在也会按路径创建父目录。仍有部署记录时不能删除定义，需先 `uninstall --tool <id>`。
-- 本地界面：`aiwb gui [--open]`；总览和体检只读，历史页只读展示操作、部署、项目与漂移记录，诊断页刷新只读、勾选确认后生成诊断目录与 zip，内容页可列出、读取、编辑规则与技能，校验预演并确认后保存并重建构建，新建规则/技能弹层先预演模板；合并页提供三栏对照与结果校验，备份页可“立即备份”和“清理旧备份”，项目页按每行“操作”打开弹层并支持分页和手动输入每页条数（可从下拉选预设），设置页顶部可用“添加自定义工具”打开弹层登记新工具，并可预览、写回本机设置与增删改已有工具，部署与合并的目标下拉会同步新增工具；部署、合并、内容保存、内容新建、卸载、项目挂载、清理、恢复、诊断生成与设置写入需在页面勾选确认。未修改设置、未选合并目标、内容页未选文件、备份列表为空、合并结果与建议一致时，对应按钮保持禁用，不要绕过禁用状态或直接调用接口。
+- 本地界面：`aiwb gui [--open]`；总览和体检只读，历史页只读展示操作、部署、项目与漂移记录，诊断页刷新只读、勾选确认后生成诊断目录与 zip，内容页可列出、读取、编辑规则与技能，校验预演并确认后保存并重建构建，可停用本机内容、删除本机内容、把内置内容重置为默认，新建规则/技能弹层先预演模板；合并页提供三栏对照与结果校验，备份页可“立即备份”和“清理旧备份”，项目页按每行“操作”打开弹层并支持分页和手动输入每页条数（可从下拉选预设），设置页顶部可用“添加自定义工具”打开弹层登记新工具，并可预览、写回本机设置与增删改已有工具，部署与合并的目标下拉会同步新增工具；部署、合并、内容保存、内容新建、内容停用、内容删除、内容重置、卸载、项目挂载、清理、恢复、诊断生成与设置写入需在页面勾选确认。未修改设置、未选合并目标、内容页未选文件、备份列表为空、合并结果与建议一致时，对应按钮保持禁用，不要绕过禁用状态或直接调用接口。
 - 状态与诊断：`aiwb status`、`aiwb doctor`、`aiwb diagnose [--zip]`。
 
 ## 约束
@@ -79,7 +80,7 @@ builtin: true
 - 本机设置默认只预演；不要为了跳过校验直接改机器档案里的路径，也不要在路径变量未定义时强行 `--force`。设置只写 `machines/<主机名>.md`，不改各工具目录、部署状态或备份。
 - 自定义工具定义只存在本机机器档案；单机接入不要改 `adapters/targets.json`，要成为仓库级支持才走注册表与适配代码。删除前先卸载该工具，仍有部署记录时不要绕过阻止。
 - GUI 只监听 `127.0.0.1`，不要修改成对外监听；不要绕过页面确认或直接调用 `/api/run` 执行写入。
-- GUI 的内容接口只允许 `lint/list/read/save/new-rule/new-skill`，只读写现有规则文件与技能的 `SKILL.md`，保存必须带读取时的哈希；`merge` 不接受 `contentFile`。GUI 的 `build` 仍只允许 `--check`，写构建产物、删除内容或从文件读取合并结果回到 CLI。
+- GUI 的内容接口只允许 `lint/list/read/save/status/delete/reset/new-rule/new-skill`，只读写现有规则文件与技能的 `SKILL.md`，保存、停用、删除与重置必须带读取时的哈希；`merge` 不接受 `contentFile`。GUI 的 `build` 仍只允许 `--check`，写构建产物或从文件读取合并结果回到 CLI。
 - 操作日志只读、只追加；不要手工编辑或伪造日志记录。日志不保存文件正文、令牌或密钥，`log` 与 GUI 历史页都不会修改文件。
 - 诊断包只写 `state/diagnostics/`；不要把它当作脱敏文件直接公开，包内有本机路径与主机名，发送前先打开包内 `README.md` 复核。不要为了补充信息手工塞入机器档案正文、环境变量值或内容正文。
-- 内容文件被其他程序改动时，保存会被拒绝并要求重新加载；不要绕过哈希校验或直接覆盖文件。保存后自动重建构建，内置技能不能删除、不能取消 `builtin: true`、也不能停用；`00-index.md` 不能停用。停用只改 `status` 字段，不要手工删文件或从索引里删掉整段来“模拟停用”。
+- 内容文件被其他程序改动时，保存会被拒绝并要求重新加载；不要绕过哈希校验或直接覆盖文件。保存后自动重建构建，`content/` 下的内置内容不能删除、不能停用，`local/` 下的本机内容才可停用或删除；`00-index.md` 不能停用。停用只改本机内容的 `status` 字段，不要手工删文件或从索引里删掉整段来“模拟停用”。内置内容需要回退时用 `content reset` 从 `content-defaults/` 恢复，不要手工把默认基准复制回正文。

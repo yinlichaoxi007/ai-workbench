@@ -294,8 +294,8 @@
       <section id="page-content" class="page" hidden>
         <div class="page-intro">
           <h2>内容：维护所有工具共用的规则与技能</h2>
-          <p>这里编辑规则与技能：规则来自 content/rules 与 local/rules，技能来自 content/skills/&lt;名称&gt;/SKILL.md 与 local/skills/&lt;名称&gt;/SKILL.md；部署时这些源文件会写进各工具入口，技能目录通过 junction 接入。可把规则或技能标记为停用，停用后不再进入入口与部署。</p>
-          <p class="page-intro-result"><strong>执行结果：</strong>保存前先按提交的正文跑内容校验，通过后才写入；保存成功会立即重建 dist，下次部署即可带着新内容生效。新建规则/技能默认建到本机目录（规则写 local/rules，不编号、不登记索引；技能写 local/skills），取消勾选“建到本机目录”才进仓库：规则自动编号并登记 00-index.md，技能生成 content/skills 下的 SKILL.md 骨架。</p>
+          <p>这里编辑规则与技能：规则来自 content/rules（内置）与 local/rules（本机），技能来自 content/skills/&lt;名称&gt;/SKILL.md（内置）与 local/skills/&lt;名称&gt;/SKILL.md（本机），入口模板来自 content/templates（内置）；部署时这些源文件会写进各工具入口，技能目录通过 junction 接入。同名技能以本机版优先，内置版跳过并提醒。</p>
+          <p class="page-intro-result"><strong>执行结果：</strong>保存前先按提交的正文跑内容校验，通过后才写入；保存成功会立即重建 dist，下次部署即可带着新内容生效。内置内容受保护：不能停用、不能删除，可编辑，也可用“重置为默认”恢复为 content-defaults 中的基准；本机内容可停用、可删除（删除前备份到 state/content-trash）。“入口模板”与 00-index 索引规则不支持停用或删除。新建规则/技能默认建到本机目录（规则写 local/rules，不编号、不登记索引；技能写 local/skills），取消勾选“建到本机目录”才进仓库成为内置内容。</p>
         </div>
         <div class="row">
           <button id="content-refresh" class="primary">加载内容</button>
@@ -303,7 +303,7 @@
           <button id="content-new-rule">新建规则</button>
           <button id="content-new-skill">新建技能</button>
         </div>
-        <p class="hint">只读写规则文件与技能的 SKILL.md，不开放其他路径；仓库与本机两类来源都会列出并标注。内置技能会标出，删除技能或去掉 <code>builtin: true</code> 会被校验阻止。保存内容需要先“校验并预演保存”，确认后写入；文件在读取后由其他程序改动时，保存会被拒绝并要求重新加载。</p>
+        <p class="hint">只读写规则文件与技能的 SKILL.md，不开放其他路径；仓库（content/）与本机（local/）两类来源都会列出并标注。内置内容（含 work-summary）按目录判定，不能停用或删除；本机内容可停用或删除；内置内容可“重置为默认”。<code>content-defaults/</code> 是仓库内的默认基准，不参与构建、校验与内容列表。保存、停用、删除与重置都会先预演，确认后写入；文件在读取后由其他程序改动时，操作会被拒绝并要求重新加载。</p>
         <div id="content-status"></div>
         <div class="content-layout">
           <aside class="content-list-panel">
@@ -325,7 +325,9 @@
               disabled
             ></textarea>
             <div class="row">
-              <button id="content-toggle" disabled>停用</button>
+              <span id="content-toggle-wrap" class="action-wrap"><button id="content-toggle" disabled>停用</button></span>
+              <span id="content-delete-wrap" class="action-wrap"><button id="content-delete" class="danger" disabled>删除</button></span>
+              <span id="content-reset-wrap" class="action-wrap"><button id="content-reset" disabled>重置为默认</button></span>
               <button id="content-revert" disabled>放弃修改</button>
               <button id="content-validate" class="primary" disabled>校验并预演保存</button>
             </div>
@@ -345,6 +347,22 @@
                 我已核对状态变更，确认写入并重建构建
               </label>
               <button id="content-toggle-apply" class="danger" disabled>执行状态变更</button>
+            </div>
+            <div id="content-delete-box" class="apply-box" hidden>
+              <p id="content-delete-target" class="hint"></p>
+              <label class="check">
+                <input type="checkbox" id="content-delete-confirm" />
+                我已核对删除结果，确认删除本机文件并重建构建
+              </label>
+              <button id="content-delete-apply" class="danger" disabled>执行删除</button>
+            </div>
+            <div id="content-reset-box" class="apply-box" hidden>
+              <p id="content-reset-target" class="hint"></p>
+              <label class="check">
+                <input type="checkbox" id="content-reset-confirm" />
+                我已核对默认基准，确认重置并重建构建
+              </label>
+              <button id="content-reset-apply" class="danger" disabled>执行重置</button>
             </div>
           </div>
         </div>

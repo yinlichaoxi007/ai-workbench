@@ -206,7 +206,7 @@ export const actions = [
     id: 'content',
     title: '内容维护',
     description:
-      '查看、校验并编辑规则与技能，切换启用/停用状态，生成本机或仓库内容，把本机内容迁移到仓库后重建构建；规则与技能都分仓库和本机两类来源',
+      '查看、校验并编辑规则与技能，切换本机内容启用/停用状态，删除本机内容，把内置内容重置为默认基准，生成本机或仓库内容，把本机内容迁移到仓库后重建构建；content/ 下为内置，local/ 下为本机，同名技能以本机版为优先',
     cli: {
       command: 'content',
       options: [
@@ -217,13 +217,14 @@ export const actions = [
         '--title',
         '--description',
         '--status',
+        '--scope',
         '--local',
         '--confirm-manual',
         '--content-file',
         '--expected-hash'
       ],
       usage:
-        'aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> [类型] [名称] [--status active|deprecated] [--content-file <路径>] [--local] [--apply --confirm-manual] [--build]'
+        'aiwb content <lint|list|read|save|status|delete|reset|promote|new-rule|new-skill> [类型] [名称] [--scope repo|local] [--status active|deprecated] [--content-file <路径>] [--local] [--apply --confirm-manual] [--build]'
     },
     gui: {
       page: 'content',
@@ -232,9 +233,10 @@ export const actions = [
           name: 'subcommand',
           type: 'select',
           label: '操作',
-          options: ['lint', 'list', 'read', 'save', 'status', 'new-rule', 'new-skill']
+          options: ['lint', 'list', 'read', 'save', 'status', 'delete', 'reset', 'new-rule', 'new-skill']
         },
         { name: 'name', type: 'text', label: '规则或技能名称' },
+        { name: 'scope', type: 'select', label: '来源', options: ['repo', 'local'] },
         { name: 'title', type: 'text', label: '标题' },
         { name: 'description', type: 'text', label: '技能触发场景' },
         { name: 'status', type: 'select', label: '状态', options: ['active', 'deprecated'] },

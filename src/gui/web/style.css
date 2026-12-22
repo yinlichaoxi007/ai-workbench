@@ -136,6 +136,10 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.action-wrap {
+  display: inline-flex;
+}
+
 button.primary {
   border-color: var(--accent);
   background: var(--accent);

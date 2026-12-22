@@ -143,11 +143,11 @@ export function renderContent(result) {
       ''
     ];
     for (const template of result.templates ?? []) {
-      lines.push(`  [入口模板] ${template.file} - ${template.title}`);
+      lines.push(`  [入口模板] ${template.file}（内置） - ${template.title}`);
     }
     for (const rule of result.rules) {
       const marks = [
-        rule.scope === 'local' ? '本机，不进仓库' : null,
+        rule.scope === 'local' ? '本机，不进仓库' : '内置',
         rule.isIndex ? '索引' : null,
         rule.indexed ? null : '未登记索引',
         rule.status === 'deprecated' ? '已停用' : null
@@ -159,7 +159,9 @@ export function renderContent(result) {
     for (const skill of result.skills) {
       const marks = [
         skill.builtin ? '内置' : null,
-        skill.scope === 'local' ? '本机专用，不进仓库' : null,
+        skill.scope === 'local' ? '本机，不进仓库' : null,
+        skill.overridesBuiltin ? '覆盖同名内置' : null,
+        skill.shadowedByLocal ? '已被本机同名技能覆盖，部署时跳过' : null,
         skill.status === 'deprecated' ? '已停用' : null
       ].filter(Boolean);
       lines.push(
@@ -243,6 +245,37 @@ export function renderContent(result) {
   }
 
   if (result.subcommand === 'promote') return renderPromote(result);
+
+  if (result.subcommand === 'delete' || result.subcommand === 'reset') {
+    const verb = result.subcommand === 'delete' ? '删除' : '重置';
+    const labels = {
+      preview: `预演通过，确认后${verb}`,
+      unchanged: '内容无变化',
+      blocked: `未${verb}`,
+      applied: `已${verb}`
+    };
+    const lines = [
+      `内容${verb}：${labels[result.status] ?? result.status}`,
+      `  文件：${result.file}`,
+      ...(result.scope
+        ? [`  来源：${result.scope === 'local' ? '本机，不进仓库' : '内置（仓库）'}`]
+        : []),
+      ...(result.baselineFile ? [`  默认基准：${result.baselineFile}`] : []),
+      ...(result.backupPath ? [`  备份位置：${result.backupPath}`] : []),
+      `  哈希：${result.fileHash ?? '—'}${result.nextHash ? ` → ${result.nextHash}` : ''}`
+    ];
+    for (const error of result.lint?.errors ?? []) {
+      lines.push(`  [错误] ${formatIssue(error)}`);
+    }
+    for (const warning of result.lint?.warnings ?? []) {
+      lines.push(`  [提醒] ${formatIssue(warning)}`);
+    }
+    if (result.build) {
+      lines.push(`  构建：${result.build.contentHash}（已重建 ${result.build.entry}）`);
+    }
+    lines.push('', `结果：${result.reason}`);
+    return lines.join('\n');
+  }
 
   const lines = [
     result.dryRun ? '内容创建预演（不会写入文件）' : '内容已创建',
@@ -954,8 +987,20 @@ function renderSkills(skills, applied) {
   if (skills.skills.length > 0) {
     lines.push(
       `  技能：${skills.skills
-        .map((skill) => (skill.scope === 'local' ? `${skill.name}（本机）` : skill.name))
+        .map((skill) => {
+          if (skill.scope === 'local') {
+            return skill.overridesBuiltin
+              ? `${skill.name}（本机版，覆盖同名内置）`
+              : `${skill.name}（本机）`;
+          }
+          return skill.name;
+        })
         .join('、')}`
+    );
+  }
+  for (const item of skills.shadowed ?? []) {
+    lines.push(
+      `  [提醒] ${item.name}：本机技能 ${item.local.relativeFile} 覆盖同名内置技能（${item.builtin.relativeFile} 已跳过）`
     );
   }
   if (skills.aborted) {
@@ -1004,6 +1049,9 @@ const LOG_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
+  'content-status': '修改内容状态',
+  'content-delete': '删除本机内容',
+  'content-reset': '重置内置内容',
   'content-create': '新建内容',
   'content-promote': '迁移到仓库'
 };

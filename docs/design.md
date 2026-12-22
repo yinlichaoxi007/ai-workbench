@@ -1,7 +1,7 @@
 # AI 工作台：多 AI 工具通用规则与技能分发 —— 设计与落地要点
 
-- 文档版本：v0.22（skills-only 部署目标与豆包工作接入）
-- 日期：2026-12-21
+- 文档版本：v0.23（内置内容边界、本机优先、删除与重置）
+- 日期：2026-12-22
 - 真源仓库：`<仓库路径>`
 - 适用机器：<主机名>（Windows 10 x64）
 - 当前状态：P0 骨架、内容维护与编辑、全局工作台安装、`deploy --apply`、`merge`、`uninstall`、`backup list/create/prune/restore`、`scan/attach/detach`、`settings show/set/unset`（含工具版本要求与自定义工具）、WorkBuddy 用户记忆注入、规则与技能启用/停用、本机规则与技能来源、内容迁移、`attach --mode none`、skills-only 部署目标与豆包工作技能接入、GUI 总览/部署/合并/项目/内容/备份/设置与技能 junction 已落地；**真实工具目录已对 Trae CN、WorkBuddy 与 DeepSeek Harness 执行过 apply**
@@ -15,6 +15,15 @@
 | `[待实测]` | 部署阶段必须逐项验证，不能当成既成事实 |
 | `[待确认]` | 需要用户拍板 |
 | `[不做]` | 明确排除 |
+
+## v0.23 内置内容边界、本机优先、删除与重置（2026-12-22）
+
+- 内置语义改为按目录判定：`content/rules`、`content/skills`、`content/templates` 整体属于内置内容；`local/rules`、`local/skills` 属于本机非内置内容。内置内容可编辑，但不能停用、不能删除；本机内容可停用、可删除。`work-summary` 与 `aiwb` 同为必需内置技能，frontmatter 均标记 `builtin: true`。
+- 删除：新增 `content delete <rule|skill> <名称> --scope local`（及 GUI 内容页“删除”）。只允许本机内容；预演后 `--apply` 必须带读取时哈希，复核后把规则文件或技能目录移动到 `state/content-trash/<时间戳>-<类型>-<名称>/` 备份，再校验并重建构建，失败恢复。记录操作日志 `content-delete`。
+- 重置（方案 B）：仓库内 `content-defaults/` 保存内置规则、技能与入口模板的默认基准，不参与构建、校验和内容列表；新增 `content reset <rule|skill|template> <名称> --scope repo`（及 GUI“重置为默认”），只允许内置内容。默认预演并返回 `baselineContent`；应用时先备份当前文件到 `state/content-backups/<时间戳>-<类型>-<名称>/`，再原子写入基准、校验并重建构建，失败恢复。记录 `content-reset`。缺少基准或内容与基准一致时明确返回错误或 `unchanged`。
+- 同名技能以本机版优先：`scanSkills`/`listSkills` 本地覆盖内置，`renderSkillsIndex` 标注“本机版，覆盖同名内置”，`listShadowedSkills` 提供被覆盖列表；`lintContent` 产生跨来源同名提醒，`deploy` 技能规划返回 `shadowed` 并在预演/执行输出提醒，`doctor` 技能检查附上提醒。`skills-junction` 遇到指向工作台其他技能源的旧链接时自动改指新来源；技能被删除后残留的工作台 junction 规划为 `remove-junction`。
+- CLI/GUI 接口：新增 `--scope repo|local` 参数并透传到 `read/save/status/delete/reset`，同名技能按 scope 精确区分；GUI 服务端白名单放行 `delete`/`reset`，校验 scope 与哈希，写入仍需界面确认。GUI 去掉列表中的“入口”“索引”冗余徽标，新增“覆盖同名内置/被本机同名技能覆盖”标注；内置或入口模板的停用/删除按钮置灰并在按钮与容器上悬停提示原因；非内置项提供删除按钮，内置项提供重置按钮，均先预演、勾选确认后执行，重置预演展示默认基准正文。
+- 同步更新 README、维护文档、`aiwb` 技能与测试；旧停用用例改为本机内容，新增内置不可停用、删除备份、重置恢复、同名覆盖提醒与 GUI/CLI 接口覆盖。
 
 ## v0.22 skills-only 部署目标与豆包工作接入（2026-11-28 初版，2026-12-21 合并定稿）
 
@@ -963,9 +972,7 @@ guiPort: 0
 - 新建：`aiwb content new-skill <name> --description "触发场景"`；`build` 自动扫描并生成入口技能索引，不需要手工登记。
 - 校验：`aiwb content lint` 检查 frontmatter、重名、名称格式、盘符绝对路径；`doctor` 复用同一套检查。
 - 正文不写本机盘符绝对路径；需要仓库位置时，引用全局入口中的“工作台索引”。
-- 内置技能 `aiwb` 标记 `builtin: true`，说明工作台维护命令与禁止事项。`content lint` 要求它存在且不得取消 builtin；后续 `uninstall` 和 GUI 删除动作也必须跳过内置技能。要调整只能改仓库文件，再 lint/build/deploy。
-- 厂商技能只在 `adapters/README.md` 登记，不复制、不改写。
-- 自研业务技能从 `work-summary`（个人工作梳理）开始；`aiwb` 是工作台自身的内置技能，不计入业务技能。
+- `content/` 下技能整体为内置技能，`local/skills/` 为本机技能；`aiwb`、`work-summary` 为必需内置技能，frontmatter 标记 `builtin: true`，`content lint` 要求二者存在且不得取消 builtin。内置技能不能停用、不能删除，可编辑并可从 `content-defaults/` 重置为默认；本机技能可停用、可删除。同名技能以本机版优先，内置版跳过并在 lint/部署/体检中提醒。厂商技能只在 `adapters/README.md` 登记，不复制、不改写。
 
 ### 6.4 模板（`content/templates/`）
 
@@ -1117,7 +1124,7 @@ guiPort: 0
 - 部署、合并与备份恢复页面展示版本核对结果：部署预演与执行对版本阻止的目标给出原因，合并下拉对版本阻止的工具追加标记，恢复页在版本核对未通过时要求勾选强制覆盖。
 - 部署页对记忆注入目标显示模式（内联/钩子）、区块字符数、全文合计/注入上限、不含空白字符、文件字节、估算字数、拆分文件路径与预算提醒；合并页不列出记忆注入目标，避免对会被注入截断的文件做手工合并。
 - 部署页与合并页进入时重新读取 `detect` 填充目标下拉，设置写入成功后也会刷新；新增工具标注“（自定义）”，删除后旧选项和失效预演被清除。各页顶部用说明块写清页面作用与执行结果。
-- 内容页左侧列出规则与技能，右侧加载正文；未选择文件时编辑器与“放弃修改”“校验并预演保存”禁用。编辑后显示“未保存”，预览通过才出现勾选确认与“保存内容”；继续编辑或离开页面会清空确认状态。保存成功后自动重建 `dist/` 并刷新列表，内置技能标记不可移除。新建规则/技能弹层先以 `dryRun` 预演文件名、模板与索引登记，勾选确认后才创建并重建构建，随后自动打开新文件。
+- 内容页左侧列出规则与技能，右侧加载正文；未选择文件时编辑器、“放弃修改”“校验并预演保存”以及停用/删除/重置按钮禁用。编辑后显示“未保存”，预览通过才出现勾选确认与“保存内容”；继续编辑或离开页面会清空确认状态。保存成功后自动重建 `dist/` 并刷新列表。内置内容（含入口模板）的停用与删除按钮置灰并悬停提示原因，可编辑并“重置为默认”（预演展示默认基准正文，确认后备份当前内容、写入并重建）；本机内容可“删除”（预演展示备份位置，确认后移动到 `state/content-trash/` 并重建）。新建规则/技能弹层先以 `dryRun` 预演文件名、模板与索引登记，勾选确认后才创建并重建构建，随后自动打开新文件。
 - 历史页并行读取 `log` 与 `status`：上半部分显示日志目录、文件数、条数与最近部署时间，下面分“操作记录”“部署与项目记录”“待处理漂移”三块；操作记录按写入顺序倒序，展示动作、来源、目标、结果与备份，损坏行单独列出。条数下拉取 20/50/100/200，页面只读，所有按钮都不触发写入。
 - 诊断页并行读取 `status`、`log` 与 `doctor`，展示构建哈希、部署状态、体检计数、工具入口与哈希、机器档案/全局工作台/项目路径和日志文件；刷新只读。生成按钮默认禁用，勾选确认后提交 `diagnose` 的 `zip: true`；服务端只接受 zip 生成并拒绝 `apply` / `dryRun`。结果列出诊断目录、zip、包内文件与大小、体检与部署摘要，以及打包时各段落的读取错误。
 - `doctor --parity` 保证注册表层面不缺项。
@@ -1127,7 +1134,7 @@ guiPort: 0
 
 - 只监听 `127.0.0.1`，默认随机端口，启动时生成一次性 token；页面地址和 API 请求都必须携带 token。
 - 服务端只放行动作白名单和固定参数；`build` 仅允许 `--check`，`backup` 仅允许 `list` / `create` / `prune` / `restore`，`deploy` / `merge` / `content save` / `attach` / `detach` / `settings` 不允许同时出现 apply 与 dryRun。`merge` 与 `content` 都拒绝 `contentFile`，内容只能由页面提交。
-- 内容页只允许 `content lint/list/read/save/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，不允许删除、改名或写其他路径。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。迁移 `content promote` 只提供 CLI，GUI 不开放，避免在页面上绕过脱敏审计。保存必须提交读取时的完整 SHA-256，服务端在预览和写入前分别复核；写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
+- 内容页只允许 `content lint/list/read/save/status/delete/reset/new-rule/new-skill`，且只能命中现有 `content/rules/<两位编号>-<名称>.md`、`local/rules/<小写短横线名称>.md` 与两类来源下的技能 `SKILL.md`；名称按固定正则校验，`scope` 只接受 `repo`/`local`，不支持改名或写其他路径。`delete` 仅本机内容、`reset` 仅内置内容，由核心再次校验；删除与重置的 `--apply` 必须带读取时的完整哈希，服务端在预览和写入前分别复核。新建弹层默认勾选“建到本机目录”，取消勾选才写仓库；CLI 默认建仓库内容，本机内容用 `--local` 显式选择。迁移 `content promote` 只提供 CLI，GUI 不开放，避免在页面上绕过脱敏审计。保存/停用/删除/重置写入后重新校验磁盘内容并重建构建，任一步失败恢复原文件与构建。
 - `settings` 只接受 `show` / `set` / `unset`；`changes` 必须是键值对象，只允许字符串、数字、布尔值和 `null`，最多 200 项，键名按设置模型校验（含 `customTools.<id>.<字段>`）；`expectedFileHash` 必须是完整 SHA-256。查看设置不接收 `changes` 或 `apply`。
 - `attach` / `detach` 只接受机器档案允许范围内的项目绝对路径（项目父级直接子仓库或项目清单），GUI 的 `scan` 不接收自定义根目录。
 - `diagnose` 只写 `state/diagnostics/`；GUI 仅允许 `zip: true`，不接受 `apply` / `dryRun`，且必须由页面确认。诊断包不读取机器档案正文、环境变量值、规则/技能/入口正文或令牌，但会包含本机绝对路径与主机名，README 中写明发送前需自行复核。
@@ -1268,7 +1275,7 @@ guiPort: 0
 - 新增/修改工具入口：改 `adapters/targets.json` 和 `src/core/targets/<tool>.mjs` → 跑集成测试 → `deploy --dry-run` → `deploy --apply`。
 - 新增规则：`aiwb content new-rule <slug>`（自动编号并登记 `00-index.md`）→ 补正文 → `content lint` → build → deploy；只在本机生效的规则加 `--local`，写到 `local/rules/`，不编号、不登记索引。
 - 新增技能：`aiwb content new-skill <name> --description "触发场景"` → 补正文 → `content lint` → build → deploy（自动更新索引并创建或复用技能 junction）。
-- 删除技能：先确认链接指向本仓库，再从各工具技能目录移除该技能 junction（`uninstall` 只提供整体清理，不按技能删除），然后删 `content/skills/` 目录并重新 `deploy`；内置技能 `aiwb` 不允许删除；不要直接删用户目录里的真实技能。
+- 删除本机内容：用 `aiwb content delete <rule|skill> <名称> --scope local`（或 GUI 内容页“删除”）预演并确认，原文件/目录会备份到 `state/content-trash/`；内置内容不能删除。内置内容需要回退时用 `aiwb content reset <rule|skill|template> <名称> --scope repo` 恢复为 `content-defaults/` 默认基准；内置内容默认快照随仓库维护，改动成为新默认后手动同步。
 - 工具升级后：`aiwb detect` + `doctor`，检查入口路径是否失效。
 - 每月或换机后：`doctor` + 各工具抽检一次。
 - 新项目：`scan` 后按需 `attach`，不自动挂载。

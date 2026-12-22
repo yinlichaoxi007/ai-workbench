@@ -7,7 +7,7 @@ import { ruleSourceDirs } from './rule-sources.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
 
 /** 必须存在且标记 builtin: true 的技能；删除或改名只能通过仓库维护。 */
-export const REQUIRED_BUILTIN_SKILLS = ['aiwb'];
+export const REQUIRED_BUILTIN_SKILLS = ['aiwb', 'work-summary'];
 
 const RULE_FILE_PATTERN = /^(\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
 const LOCAL_RULE_FILE_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
@@ -120,6 +120,16 @@ function lintRules(repoRoot, errors, warnings, overrides) {
     errors.push(issue('rules', indexPath, '缺少规则总索引 00-index.md'));
   }
 
+  if (indexExists) {
+    try {
+      if (readContentStatus(indexText) === 'deprecated') {
+        errors.push(issue('rules', indexPath, '内置规则索引 00-index.md 不能停用'));
+      }
+    } catch (error) {
+      errors.push(issue('rules', indexPath, error.message));
+    }
+  }
+
   const rules = [];
   const prefixes = new Map();
 
@@ -150,13 +160,18 @@ function lintRules(repoRoot, errors, warnings, overrides) {
     } catch (error) {
       errors.push(issue('rules', filePath, error.message));
     }
+    if (status === 'deprecated') {
+      errors.push(
+        issue('rules', filePath, `内置规则 ${fileName} 不能停用；content/rules 下内容均为内置，个人规则请放 local/rules`)
+      );
+    }
 
     const indexed = status === 'deprecated' ? true : indexText.includes(fileName);
     if (!indexed) {
       errors.push(issue('rules', filePath, '未在 00-index.md 的阅读顺序或文件职责中登记'));
     }
 
-    rules.push({ file: fileName, indexed, status, scope: repoSource.scope, tracked: true });
+    rules.push({ file: fileName, indexed, status, scope: repoSource.scope, tracked: true, builtin: true });
   }
 
   for (const match of indexText.matchAll(RULE_REFERENCE_PATTERN)) {
@@ -217,7 +232,8 @@ function lintLocalRules(repoRoot, source, errors, overrides) {
       indexed: true,
       status,
       scope: source.scope,
-      tracked: false
+      tracked: false,
+      builtin: false
     });
   }
 
@@ -274,7 +290,8 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
       const { meta } = parseFrontmatter(text);
       const name = String(meta.name ?? '').trim();
       const description = String(meta.description ?? '').trim();
-      const builtin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
+      const declaredBuiltin = meta.builtin === true || String(meta.builtin).toLowerCase() === 'true';
+      const builtin = !isLocal;
       let status = 'active';
       if (meta.status !== undefined) {
         try {
@@ -308,15 +325,35 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
         }
       }
       if (name && names.has(name)) {
-        if (isLocal) {
+        const existing = names.get(name);
+        if (existing.scope !== source.scope) {
+          const localPath = isLocal ? filePath : existing.file;
           warnings.push(
-            issue('skills', filePath, `本机技能“${name}”与 ${names.get(name)} 同名，构建与部署以仓库技能为准`)
+            issue(
+              'skills',
+              localPath,
+              `本机技能“${name}”与内置技能同名，构建、入口与部署以本机版为准，内置版被跳过`
+            )
+          );
+        } else if (isLocal) {
+          errors.push(
+            issue('skills', filePath, `本机技能 name“${name}”与 ${existing.file} 重复`)
           );
         } else {
-          errors.push(issue('skills', filePath, `技能 name“${name}”与 ${names.get(name)} 重复`));
+          errors.push(issue('skills', filePath, `技能 name“${name}”与 ${existing.label} 重复`));
         }
       } else if (name) {
-        names.set(name, isLocal ? `本机技能 ${dirName}` : dirName);
+        names.set(name, {
+          scope: source.scope,
+          file: toPosixPath(path.relative(repoRoot, filePath)),
+          label: isLocal ? `本机技能 ${dirName}` : dirName
+        });
+      }
+
+      if (builtin && status === 'deprecated') {
+        errors.push(
+          issue('skills', filePath, `内置技能 ${name || dirName} 不能停用；个人技能请放 local/skills`)
+        );
       }
 
       skills.push({
@@ -327,7 +364,8 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
         file: toPosixPath(path.relative(repoRoot, filePath)),
         description,
         status,
-        builtin
+        builtin,
+        declaredBuiltin
       });
     }
   }
@@ -336,13 +374,9 @@ function lintSkills(repoRoot, errors, warnings, overrides) {
     const skill = skills.find((item) => item.name === required && item.scope === 'repo');
     if (!skill) {
       errors.push(issue('skills', repoSource.dir, `缺少内置技能 ${required}；内置技能只能通过仓库维护`));
-    } else if (!skill.builtin) {
+    } else if (!skill.declaredBuiltin) {
       errors.push(
         issue('skills', path.join(repoSource.dir, required, 'SKILL.md'), `内置技能 ${required} 必须标记 builtin: true`)
-      );
-    } else if (skill.status === 'deprecated') {
-      errors.push(
-        issue('skills', path.join(repoSource.dir, required, 'SKILL.md'), `内置技能 ${required} 不能停用`)
       );
     }
   }

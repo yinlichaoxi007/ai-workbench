@@ -135,6 +135,17 @@ export function parseArgs(argv) {
       const value = arg.slice('--status='.length);
       if (!value) throw new Error('--status 需要一个值：active 或 deprecated');
       options.status = value;
+    } else if (arg === '--scope') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('-')) {
+        throw new Error('--scope 需要一个值：repo 或 local');
+      }
+      options.scope = value;
+      index += 1;
+    } else if (arg.startsWith('--scope=')) {
+      const value = arg.slice('--scope='.length);
+      if (!value) throw new Error('--scope 需要一个值：repo 或 local');
+      options.scope = value;
     } else if (arg === '--title' || arg === '--description') {
       const value = args[index + 1];
       if (!value || value.startsWith('-')) {

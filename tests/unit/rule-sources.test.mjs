@@ -63,6 +63,12 @@ function makeRepo(t, options = {}) {
     BUILTIN_SKILL,
     'utf8'
   );
+  fs.mkdirSync(path.join(root, 'content', 'skills', 'work-summary'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'content', 'skills', 'work-summary', 'SKILL.md'),
+    ['---', 'name: work-summary', 'description: 梳理工作内容与周报月报时使用。', 'builtin: true', '---', '', '# 工作总结', ''].join('\n'),
+    'utf8'
+  );
 
   if (options.localRules) {
     fs.mkdirSync(path.join(root, 'local', 'rules'), { recursive: true });

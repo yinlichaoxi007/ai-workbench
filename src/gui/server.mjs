@@ -259,11 +259,18 @@ function assertAllowed(action, params, { repoRoot, hostname }) {
 function assertAllowedContent(params) {
   const [subcommand, kind, name] = params.positionals;
 
-  if (!['lint', 'list', 'read', 'save', 'status', 'new-rule', 'new-skill'].includes(subcommand)) {
+  if (
+    !['lint', 'list', 'read', 'save', 'status', 'delete', 'reset', 'new-rule', 'new-skill'].includes(
+      subcommand
+    )
+  ) {
     throw httpError(
       400,
-      '用法：content lint、list、read <类型> <名称>、save <类型> <名称>、status <类型> <名称> --status active|deprecated、new-rule 或 new-skill'
+      '用法：content lint、list、read <类型> <名称>、save <类型> <名称>、status <类型> <名称> --status active|deprecated、delete <类型> <名称>、reset <类型> <名称>、new-rule 或 new-skill'
     );
+  }
+  if (params.scope !== undefined && !['repo', 'local'].includes(params.scope)) {
+    throw httpError(400, 'scope 只能是 repo 或 local');
   }
   if (params.contentFile) {
     throw httpError(403, 'GUI 不读取任意文件，内容由页面编辑器提交');
@@ -300,6 +307,40 @@ function assertAllowedContent(params) {
     }
     if (params.apply && !params.expectedFileHash) {
       throw httpError(400, '保存前需要提交读取时的文件哈希');
+    }
+    return;
+  }
+
+  if (subcommand === 'delete') {
+    if (!kind || !name) throw httpError(400, '删除内容需要指定类型和名称');
+    if (params.content !== undefined) {
+      throw httpError(400, '删除内容不接收正文');
+    }
+    if (
+      params.expectedFileHash &&
+      !/^(sha256:)?[0-9a-fA-F]{64}$/.test(params.expectedFileHash)
+    ) {
+      throw httpError(400, 'expectedFileHash 必须是完整的 SHA-256 哈希');
+    }
+    if (params.apply && !params.expectedFileHash) {
+      throw httpError(400, '删除前需要提交读取时的文件哈希');
+    }
+    return;
+  }
+
+  if (subcommand === 'reset') {
+    if (!kind || !name) throw httpError(400, '重置内容需要指定类型和名称');
+    if (params.content !== undefined) {
+      throw httpError(400, '重置内容按默认基准生成，不接收正文');
+    }
+    if (
+      params.expectedFileHash &&
+      !/^(sha256:)?[0-9a-fA-F]{64}$/.test(params.expectedFileHash)
+    ) {
+      throw httpError(400, 'expectedFileHash 必须是完整的 SHA-256 哈希');
+    }
+    if (params.apply && !params.expectedFileHash) {
+      throw httpError(400, '重置前需要提交读取时的文件哈希');
     }
     return;
   }
@@ -351,6 +392,7 @@ function sanitizeParams(raw) {
     title: typeof input.title === 'string' ? input.title : undefined,
     description: typeof input.description === 'string' ? input.description : undefined,
     status: typeof input.status === 'string' ? input.status : undefined,
+    scope: typeof input.scope === 'string' ? input.scope : undefined,
     content: typeof input.content === 'string' ? input.content : undefined,
     contentSplit: typeof input.contentSplit === 'string' ? input.contentSplit : undefined,
     contentFile: typeof input.contentFile === 'string' ? input.contentFile : undefined,

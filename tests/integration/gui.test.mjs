@@ -42,6 +42,11 @@ function makeSandbox(t) {
   fs.mkdirSync(path.join(home, '.qoder-cn'), { recursive: true });
   fs.mkdirSync(projectsRoot, { recursive: true });
   fs.cpSync(path.join(repoRoot, 'content'), path.join(repo, 'content'), { recursive: true });
+  if (fs.existsSync(path.join(repoRoot, 'content-defaults'))) {
+    fs.cpSync(path.join(repoRoot, 'content-defaults'), path.join(repo, 'content-defaults'), {
+      recursive: true
+    });
+  }
   fs.copyFileSync(path.join(repoRoot, 'VERSION'), path.join(repo, 'VERSION'));
   fs.writeFileSync(
     path.join(repo, 'machines', `${os.hostname()}.md`),
@@ -1148,6 +1153,117 @@ test('GUI 内容页新建本机规则后不进索引并进入入口', machineSki
   const rule = after.data.result.rules.find((entry) => entry.name === 'gui-local');
   assert.equal(rule.scope, 'local');
   assert.equal(rule.tracked, false);
+});
+
+test('GUI 内容页支持本机内容删除与内置内容重置，并校验 scope 与哈希', machineSkip, async (t) => {
+  const sandbox = makeSandbox(t);
+  const localDir = path.join(sandbox.repo, 'local', 'rules');
+  fs.mkdirSync(localDir, { recursive: true });
+  const localRule = path.join(localDir, 'local-temp.md');
+  fs.writeFileSync(localRule, '# 本机临时\n\n- 待删除。\n', 'utf8');
+
+  const server = await startRepo(t, sandbox.repo);
+  const listed = await call(server, 'content', { positionals: ['list'] });
+  assert.equal(listed.status, 200);
+  assert.equal(listed.data.result.rules.find((rule) => rule.name === '01-communication').builtin, true);
+  const localListed = listed.data.result.rules.find((rule) => rule.name === 'local-temp');
+  assert.equal(localListed.scope, 'local');
+  assert.equal(localListed.builtin, false);
+
+  const readLocal = await call(server, 'content', {
+    positionals: ['read', 'rule', 'local-temp'],
+    scope: 'local'
+  });
+  assert.equal(readLocal.status, 200);
+  assert.equal(readLocal.data.result.scope, 'local');
+
+  const badScope = await call(server, 'content', {
+    positionals: ['read', 'rule', 'local-temp'],
+    scope: 'outside'
+  });
+  assert.equal(badScope.status, 400);
+
+  const deletePreview = await call(server, 'content', {
+    positionals: ['delete', 'rule', 'local-temp'],
+    scope: 'local',
+    expectedFileHash: readLocal.data.result.fileHash
+  });
+  assert.equal(deletePreview.status, 200);
+  assert.equal(deletePreview.data.result.status, 'preview');
+
+  const deleteNoConfirm = await call(server, 'content', {
+    positionals: ['delete', 'rule', 'local-temp'],
+    scope: 'local',
+    expectedFileHash: readLocal.data.result.fileHash,
+    apply: true
+  });
+  assert.equal(deleteNoConfirm.status, 403);
+
+  const deleteWithBody = await call(server, 'content', {
+    positionals: ['delete', 'rule', 'local-temp'],
+    scope: 'local',
+    content: '# 正文\n'
+  });
+  assert.equal(deleteWithBody.status, 400);
+
+  const deleteApplied = await call(
+    server,
+    'content',
+    {
+      positionals: ['delete', 'rule', 'local-temp'],
+      scope: 'local',
+      expectedFileHash: readLocal.data.result.fileHash,
+      apply: true
+    },
+    true
+  );
+  assert.equal(deleteApplied.status, 200);
+  assert.equal(deleteApplied.data.result.status, 'applied');
+  assert.equal(fs.existsSync(localRule), false);
+
+  const ruleFile = path.join(sandbox.repo, 'content', 'rules', '01-communication.md');
+  fs.appendFileSync(ruleFile, '\n- 临时改动。\n', 'utf8');
+  const readRepo = await call(server, 'content', {
+    positionals: ['read', 'rule', '01-communication'],
+    scope: 'repo'
+  });
+  assert.equal(readRepo.status, 200);
+  const resetPreview = await call(server, 'content', {
+    positionals: ['reset', 'rule', '01-communication'],
+    scope: 'repo',
+    expectedFileHash: readRepo.data.result.fileHash
+  });
+  assert.equal(resetPreview.status, 200);
+  assert.equal(resetPreview.data.result.status, 'preview');
+  assert.equal(
+    resetPreview.data.result.baselineContent,
+    fs.readFileSync(path.join(sandbox.repo, 'content-defaults', 'rules', '01-communication.md'), 'utf8')
+  );
+
+  const resetApplied = await call(
+    server,
+    'content',
+    {
+      positionals: ['reset', 'rule', '01-communication'],
+      scope: 'repo',
+      expectedFileHash: readRepo.data.result.fileHash,
+      apply: true
+    },
+    true
+  );
+  assert.equal(resetApplied.status, 200);
+  assert.equal(resetApplied.data.result.status, 'applied');
+  assert.equal(
+    fs.readFileSync(ruleFile, 'utf8'),
+    fs.readFileSync(path.join(sandbox.repo, 'content-defaults', 'rules', '01-communication.md'), 'utf8')
+  );
+
+  const resetWithBody = await call(server, 'content', {
+    positionals: ['reset', 'rule', '01-communication'],
+    scope: 'repo',
+    content: '# 正文\n'
+  });
+  assert.equal(resetWithBody.status, 400);
 });
 
 test('GUI 内容接口拒绝非法子命令、任意文件与缺参', machineSkip, async (t) => {

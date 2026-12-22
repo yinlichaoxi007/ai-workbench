@@ -269,8 +269,14 @@ function globalCheck(ctx) {
 function skillsCheck(ctx) {
   try {
     const plan = planSkillJunctions(ctx.repoRoot, loadTargets(ctx.repoRoot, { hostname: ctx.hostname }));
+    const shadowNote =
+      plan.shadowed?.length > 0
+        ? `；提醒：本机技能覆盖同名内置技能（${plan.shadowed
+            .map((item) => `${item.name} → ${item.local.relativeFile}`)
+            .join('、')}），内置版已跳过`
+        : '';
     if (plan.skills.length === 0) {
-      return { id: 'skills', title: '技能 junction', status: 'pass', detail: '暂无自建技能' };
+      return { id: 'skills', title: '技能 junction', status: 'pass', detail: `暂无自建技能${shadowNote}` };
     }
 
     if (plan.summary.conflict > 0) {
@@ -287,7 +293,7 @@ function skillsCheck(ctx) {
         id: 'skills',
         title: '技能 junction',
         status: 'fail',
-        detail: conflicts.join('；')
+        detail: `${conflicts.join('；')}${shadowNote}`
       };
     }
 
@@ -297,7 +303,7 @@ function skillsCheck(ctx) {
         id: 'skills',
         title: '技能 junction',
         status: 'pending',
-        detail: `${plan.skills.length} 个技能，${plan.summary.create} 个 junction 待创建，运行 aiwb deploy --apply`
+        detail: `${plan.skills.length} 个技能，${plan.summary.create} 个 junction 待创建，运行 aiwb deploy --apply${shadowNote}`
       };
     }
 
@@ -306,7 +312,7 @@ function skillsCheck(ctx) {
       id: 'skills',
       title: '技能 junction',
       status: 'pass',
-      detail: `${plan.skills.length} 个技能已接入 ${readyTools} 个工具`
+      detail: `${plan.skills.length} 个技能已接入 ${readyTools} 个工具${shadowNote}`
     };
   } catch (error) {
     return { id: 'skills', title: '技能 junction', status: 'fail', detail: error.message };

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { lintContent } from '../lib/content-checks.mjs';
-import { listContent, readContent, saveContent, setContentStatus } from '../lib/content-editor.mjs';
+import { deleteContent, listContent, readContent, resetContent, saveContent, setContentStatus } from '../lib/content-editor.mjs';
 import { promoteContent } from '../lib/content-promote.mjs';
 import { buildWorkbench } from '../lib/entry-builder.mjs';
 import { atomicWriteFile } from '../lib/fs-safe.mjs';
@@ -26,21 +26,22 @@ export async function run(ctx, params = {}) {
       return { subcommand: 'list', ...listContent(ctx.repoRoot) };
     case 'read':
       if (!target || !name) {
-        throw new Error('用法：aiwb content read <rule|skill|template> <名称>');
+        throw new Error('用法：aiwb content read <rule|skill|template> <名称> [--scope repo|local]');
       }
       return {
         subcommand: 'read',
-        ...readContent(ctx.repoRoot, { kind: target, name })
+        ...readContent(ctx.repoRoot, { kind: target, name, scope: params.scope })
       };
     case 'save':
       if (!target || !name) {
         throw new Error(
-          '用法：aiwb content save <rule|skill|template> <名称> --content-file <路径> [--apply] [--expected-hash <哈希>]'
+          '用法：aiwb content save <rule|skill|template> <名称> --content-file <路径> [--scope repo|local] [--apply] [--expected-hash <哈希>]'
         );
       }
       return saveContent(ctx, {
         kind: target,
         name,
+        scope: params.scope,
         content: readSubmittedContent(params),
         apply: params.apply === true,
         expectedFileHash: params.expectedFileHash
@@ -48,13 +49,40 @@ export async function run(ctx, params = {}) {
     case 'status':
       if (!target || !name) {
         throw new Error(
-          '用法：aiwb content status <rule|skill> <名称> --status active|deprecated [--apply] [--expected-hash <哈希>]'
+          '用法：aiwb content status <rule|skill> <名称> --status active|deprecated [--scope repo|local] [--apply] [--expected-hash <哈希>]'
         );
       }
       return setContentStatus(ctx, {
         kind: target,
         name,
+        scope: params.scope,
         status: params.status,
+        apply: params.apply === true,
+        expectedFileHash: params.expectedFileHash
+      });
+    case 'delete':
+      if (!target || !name) {
+        throw new Error(
+          '用法：aiwb content delete <rule|skill> <名称> [--scope local] [--apply --expected-hash <哈希>]'
+        );
+      }
+      return deleteContent(ctx, {
+        kind: target,
+        name,
+        scope: params.scope,
+        apply: params.apply === true,
+        expectedFileHash: params.expectedFileHash
+      });
+    case 'reset':
+      if (!target || !name) {
+        throw new Error(
+          '用法：aiwb content reset <rule|skill|template> <名称> [--scope repo] [--apply --expected-hash <哈希>]'
+        );
+      }
+      return resetContent(ctx, {
+        kind: target,
+        name,
+        scope: params.scope,
         apply: params.apply === true,
         expectedFileHash: params.expectedFileHash
       });
@@ -108,7 +136,7 @@ export async function run(ctx, params = {}) {
       return createSkillAction(ctx, params, target);
     default:
       throw new Error(
-        '用法：aiwb content <lint|list|read|save|status|promote|new-rule|new-skill> ...'
+        '用法：aiwb content <lint|list|read|save|status|delete|reset|promote|new-rule|new-skill> ...'
       );
   }
 }

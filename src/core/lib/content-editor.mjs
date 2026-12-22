@@ -59,6 +59,7 @@ export function listContent(repoRoot) {
         name,
         scope: 'repo',
         tracked: true,
+        builtin: true,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
         status,
@@ -89,6 +90,7 @@ export function listContent(repoRoot) {
         name,
         scope: 'local',
         tracked: false,
+        builtin: false,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || name,
         status,
@@ -129,12 +131,30 @@ export function listContent(repoRoot) {
         description: String(meta.description ?? '').trim(),
         status,
         active: status !== 'deprecated',
-        builtin: meta.builtin === true || String(meta.builtin).toLowerCase() === 'true',
+        builtin: source.scope === 'repo',
         fileHash: sha256(buffer)
       });
     }
   }
-  skills.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  const localSkillNames = new Set(
+    skills.filter((skill) => skill.scope === 'local').map((skill) => skill.name)
+  );
+  const repoNames = new Set(
+    skills.filter((skill) => skill.scope === 'repo').map((skill) => skill.name)
+  );
+  for (const skill of skills) {
+    if (skill.scope === 'repo' && localSkillNames.has(skill.name)) {
+      skill.shadowedByLocal = true;
+    }
+    if (skill.scope === 'local' && repoNames.has(skill.name)) {
+      skill.overridesBuiltin = true;
+    }
+  }
+  skills.sort((a, b) => {
+    const byName = a.name.localeCompare(b.name, 'zh-CN');
+    if (byName !== 0) return byName;
+    return a.scope === 'local' ? -1 : 1;
+  });
 
   if (fs.existsSync(templatesDir)) {
     for (const name of TEMPLATE_NAMES) {
@@ -145,6 +165,8 @@ export function listContent(repoRoot) {
       templates.push({
         kind: 'template',
         name,
+        scope: 'repo',
+        builtin: true,
         file: toPosixPath(path.relative(repoRoot, filePath)),
         title: firstHeading(text) || TEMPLATE_TITLES[name] || name,
         fileHash: sha256(buffer)
@@ -170,10 +192,9 @@ const TEMPLATE_TITLES = {
  * @returns {object} 文件路径、正文与哈希
  */
 export function readContent(repoRoot, params = {}) {
-  const target = resolveContentFile(repoRoot, params.kind, params.name);
+  const target = resolveContentFile(repoRoot, params.kind, params.name, params.scope);
   const buffer = fs.readFileSync(target.filePath);
   const content = decodeUtf8(buffer, target.filePath);
-  const { meta } = target.kind === 'skill' ? parseFrontmatter(content) : { meta: {} };
   let status = 'active';
   if (target.kind !== 'template') {
     try {
@@ -186,8 +207,8 @@ export function readContent(repoRoot, params = {}) {
   return {
     kind: target.kind,
     name: target.name,
-    scope: target.scope ?? null,
-    tracked: target.tracked ?? null,
+    scope: target.scope ?? 'repo',
+    tracked: target.tracked ?? (target.kind !== 'local'),
     title: firstHeading(content) || target.name,
     file: toPosixPath(path.relative(repoRoot, target.filePath)),
     content,
@@ -195,7 +216,7 @@ export function readContent(repoRoot, params = {}) {
     active: status !== 'deprecated',
     fileHash: sha256(buffer),
     isIndex: target.kind === 'rule' && target.name === '00-index',
-    builtin: meta.builtin === true || String(meta.builtin).toLowerCase() === 'true'
+    builtin: target.kind === 'template' || target.scope === 'repo'
   };
 }
 
@@ -206,7 +227,7 @@ export function readContent(repoRoot, params = {}) {
  * @returns {object} 预演或写入结果
  */
 export function saveContent(ctx, params = {}) {
-  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name);
+  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name, params.scope);
   if (typeof params.content !== 'string' || params.content.trim() === '') {
     throw new Error('保存内容不能为空');
   }
@@ -342,7 +363,7 @@ export function saveContent(ctx, params = {}) {
  * @returns {object} 预演或写入结果
  */
 export function setContentStatus(ctx, params = {}) {
-  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name);
+  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name, params.scope);
   if (target.kind === 'template') {
     throw new Error('入口模板没有启用/停用状态');
   }
@@ -351,6 +372,11 @@ export function setContentStatus(ctx, params = {}) {
   }
 
   const nextStatus = normalizeContentStatus(params.status);
+  if (nextStatus === 'deprecated' && target.scope === 'repo') {
+    throw new Error(
+      `内置${KIND_LABELS[target.kind]}不能停用；content/ 下内容均为内置，个人${KIND_LABELS[target.kind]}请放到 local 目录`
+    );
+  }
   const originalBuffer = fs.readFileSync(target.filePath);
   const originalContent = decodeUtf8(originalBuffer, target.filePath);
   const fileHash = sha256(originalBuffer);
@@ -522,6 +548,321 @@ export function setContentStatus(ctx, params = {}) {
   }
 }
 
+/**
+ * 预演或删除本机规则、技能；内置内容受保护，只能编辑或重置。
+ * 删除前把原文件或目录移动到 state/content-trash 备份，再重建构建；默认只预演。
+ * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
+ * @param {{kind?: string, name?: string, scope?: string, apply?: boolean, expectedFileHash?: string}} params 参数
+ * @returns {object} 预演或删除结果
+ */
+export function deleteContent(ctx, params = {}) {
+  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name, params.scope);
+  if (target.kind === 'template') {
+    throw new Error('入口模板属于内置内容，不能删除');
+  }
+  if (target.scope === 'repo') {
+    throw new Error(
+      `内置${KIND_LABELS[target.kind]}受保护，不能删除；content/ 下内容只能编辑或重置，个人${KIND_LABELS[target.kind]}请放到 local 目录`
+    );
+  }
+
+  const label = KIND_LABELS[target.kind];
+  const originalBuffer = fs.readFileSync(target.filePath);
+  const fileHash = sha256(originalBuffer);
+  const expected = normalizeHash(params.expectedFileHash);
+  if (params.expectedFileHash && !expected) {
+    throw new Error('expectedFileHash 必须是完整的 SHA-256 哈希');
+  }
+  if (params.apply === true && !expected) {
+    throw new Error('删除前需要提供读取时的文件哈希（--expected-hash）');
+  }
+
+  const base = (hash) => ({
+    ...baseResult(target, hash),
+    subcommand: 'delete',
+    builtin: false
+  });
+
+  if (expected && expected !== fileHash) {
+    return {
+      ...base(fileHash),
+      status: 'blocked',
+      ok: false,
+      changed: false,
+      canApply: false,
+      reason: '文件在读取后已变化，未删除；请重新加载内容后再操作'
+    };
+  }
+
+  const now = ctx.now instanceof Date ? ctx.now : new Date();
+  const stamp = backupStamp(now);
+  const backupRelative = toPosixPath(
+    path.join('state', 'content-trash', `${stamp}-${target.kind}-${target.name}`)
+  );
+  const backupDir = path.join(ctx.repoRoot, backupRelative);
+  const sourcePath = target.kind === 'skill' ? path.dirname(target.filePath) : target.filePath;
+  const backupPath = target.kind === 'skill' ? path.join(backupDir, target.name) : path.join(backupDir, path.basename(target.filePath));
+
+  if (params.apply !== true) {
+    return {
+      ...base(fileHash),
+      status: 'preview',
+      ok: true,
+      changed: true,
+      canApply: true,
+      backupPath: backupRelative,
+      reason: `预演完成：将删除本机${label}“${target.name}”，原文件先备份到 ${backupRelative}，确认后重建构建`
+    };
+  }
+
+  const lock = acquireLock(ctx.repoRoot, { now });
+  try {
+    const currentBuffer = fs.readFileSync(target.filePath);
+    if (sha256(currentBuffer) !== fileHash) {
+      return {
+        ...base(sha256(currentBuffer)),
+        status: 'blocked',
+        ok: false,
+        changed: false,
+        canApply: false,
+        reason: '文件在预演后已变化，未删除；请重新加载内容后再操作'
+      };
+    }
+
+    let build;
+    try {
+      fs.mkdirSync(backupDir, { recursive: true });
+      fs.renameSync(sourcePath, backupPath);
+      try {
+        const diskLint = lintContent(ctx.repoRoot);
+        if (!diskLint.ok) {
+          throw new Error(`删除后校验未通过：${diskLint.errors.map(formatIssue).join('；')}`);
+        }
+        build = summarizeBuild(
+          buildWorkbench(ctx.repoRoot, { now, hostname: ctx.hostname }),
+          ctx.repoRoot
+        );
+      } catch (error) {
+        try {
+          fs.renameSync(backupPath, sourcePath);
+        } catch {
+          // 回滚移动失败时保留原始错误。
+        }
+        restoreBuild(ctx.repoRoot, { now, hostname: ctx.hostname });
+        throw new Error(`删除${label}失败，已恢复原文件：${error.message}`);
+      }
+    } catch (error) {
+      throw error;
+    }
+
+    const applied = {
+      ...base(null),
+      status: 'applied',
+      ok: true,
+      changed: true,
+      canApply: false,
+      backupPath: backupRelative,
+      build,
+      reason: `已删除本机${label}“${target.name}”并重建构建；原文件备份在 ${backupRelative}`
+    };
+    applied.log = recordOperations(ctx, [
+      {
+        action: 'content-delete',
+        target: toPosixPath(path.relative(ctx.repoRoot, target.filePath)),
+        result: 'applied',
+        detail: {
+          kind: target.kind,
+          name: target.name,
+          scope: 'local',
+          backupPath: backupRelative,
+          contentHash: build.contentHash
+        }
+      }
+    ]);
+    return applied;
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * 预演或把内置规则、技能、入口模板重置为 content-defaults 中的默认基准；默认只预演。
+ * @param {{repoRoot: string, hostname?: string, now?: Date}} ctx 运行上下文
+ * @param {{kind?: string, name?: string, scope?: string, apply?: boolean, expectedFileHash?: string}} params 参数
+ * @returns {object} 预演或重置结果
+ */
+export function resetContent(ctx, params = {}) {
+  const target = resolveContentFile(ctx.repoRoot, params.kind, params.name, params.scope);
+  if (target.kind !== 'template' && target.scope !== 'repo') {
+    throw new Error(`本机${KIND_LABELS[target.kind]}没有出厂基准，不能重置；内置内容指 content/ 下的${KIND_LABELS[target.kind]}`);
+  }
+
+  const baselineRelative = baselineFileFor(target.kind, target.name);
+  const baselinePath = path.join(ctx.repoRoot, baselineRelative);
+  if (!fs.existsSync(baselinePath)) {
+    throw new Error(`缺少默认基准文件：${baselineRelative}，请先在仓库维护 content-defaults`);
+  }
+
+  const label = KIND_LABELS[target.kind];
+  const currentBuffer = fs.readFileSync(target.filePath);
+  const currentHash = sha256(currentBuffer);
+  const currentContent = decodeUtf8(currentBuffer, target.filePath);
+  const baselineBuffer = fs.readFileSync(baselinePath);
+  const baselineHash = sha256(baselineBuffer);
+  const baselineContent = decodeUtf8(baselineBuffer, baselinePath);
+  const expected = normalizeHash(params.expectedFileHash);
+  if (params.expectedFileHash && !expected) {
+    throw new Error('expectedFileHash 必须是完整的 SHA-256 哈希');
+  }
+  if (params.apply === true && !expected) {
+    throw new Error('重置前需要提供读取时的文件哈希（--expected-hash）');
+  }
+
+  const base = (hash) => ({
+    ...baseResult(target, hash),
+    subcommand: 'reset',
+    builtin: true,
+    baselineFile: baselineRelative,
+    baselineHash
+  });
+
+  if (currentContent === baselineContent) {
+    const lint = lintContent(ctx.repoRoot);
+    return {
+      ...base(currentHash),
+      status: 'unchanged',
+      ok: lint.ok,
+      changed: false,
+      canApply: false,
+      lint: publicLint(lint),
+      reason: '当前内容与默认基准一致，无需重置'
+    };
+  }
+  if (expected && expected !== currentHash) {
+    return {
+      ...base(currentHash),
+      status: 'blocked',
+      ok: false,
+      changed: true,
+      canApply: false,
+      reason: '文件在读取后已变化，未重置；请重新加载内容后再操作'
+    };
+  }
+
+  const lint = lintProposed(ctx.repoRoot, target, baselineContent);
+  const now = ctx.now instanceof Date ? ctx.now : new Date();
+  const stamp = backupStamp(now);
+  const backupRelative = toPosixPath(
+    path.join('state', 'content-backups', `${stamp}-${target.kind}-${target.name}`, path.basename(target.filePath))
+  );
+
+  if (params.apply !== true) {
+    return {
+      ...base(currentHash),
+      status: lint.ok ? 'preview' : 'blocked',
+      ok: lint.ok,
+      changed: true,
+      canApply: lint.ok,
+      nextHash: baselineHash,
+      backupPath: backupRelative,
+      lint: publicLint(lint),
+      baselineContent,
+      reason: lint.ok
+        ? `预演完成：将用默认基准覆盖${label}“${target.name}”，当前文件先备份到 ${backupRelative}，确认后重建构建`
+        : '默认基准内容未通过校验，不能重置'
+    };
+  }
+
+  const lock = acquireLock(ctx.repoRoot, { now });
+  try {
+    const latestBuffer = fs.readFileSync(target.filePath);
+    if (sha256(latestBuffer) !== currentHash) {
+      return {
+        ...base(sha256(latestBuffer)),
+        status: 'blocked',
+        ok: false,
+        changed: true,
+        canApply: false,
+        reason: '文件在预演后已变化，未重置；请重新加载内容后再操作'
+      };
+    }
+    if (!lint.ok) {
+      return {
+        ...base(currentHash),
+        status: 'blocked',
+        ok: false,
+        changed: true,
+        canApply: false,
+        lint: publicLint(lint),
+        reason: '默认基准内容未通过校验，未重置'
+      };
+    }
+
+    let build;
+    try {
+      const backupPath = path.join(ctx.repoRoot, backupRelative);
+      fs.mkdirSync(path.dirname(backupPath), { recursive: true });
+      fs.writeFileSync(backupPath, latestBuffer);
+      atomicWriteFile(target.filePath, baselineBuffer);
+      if (sha256(fs.readFileSync(target.filePath)) !== baselineHash) {
+        throw new Error('写后哈希与默认基准不一致');
+      }
+      const diskLint = lintContent(ctx.repoRoot);
+      if (!diskLint.ok) {
+        throw new Error(`重置后校验未通过：${diskLint.errors.map(formatIssue).join('；')}`);
+      }
+      build = summarizeBuild(
+        buildWorkbench(ctx.repoRoot, { now, hostname: ctx.hostname }),
+        ctx.repoRoot
+      );
+    } catch (error) {
+      restoreFile(target.filePath, latestBuffer);
+      restoreBuild(ctx.repoRoot, { now, hostname: ctx.hostname });
+      throw new Error(`重置${label}失败，已恢复原文件：${error.message}`);
+    }
+
+    const applied = {
+      ...base(baselineHash),
+      status: 'applied',
+      ok: true,
+      changed: true,
+      canApply: false,
+      previousHash: currentHash,
+      backupPath: backupRelative,
+      lint: publicLint(lint),
+      build,
+      reason: `已把${label}“${target.name}”重置为默认基准并重建构建；原文件备份在 ${backupRelative}`
+    };
+    applied.log = recordOperations(ctx, [
+      {
+        action: 'content-reset',
+        target: toPosixPath(path.relative(ctx.repoRoot, target.filePath)),
+        result: 'applied',
+        detail: {
+          kind: target.kind,
+          name: target.name,
+          baselineFile: baselineRelative,
+          backupPath: backupRelative,
+          contentHash: build.contentHash
+        }
+      }
+    ]);
+    return applied;
+  } finally {
+    lock.release();
+  }
+}
+
+function backupStamp(now) {
+  return now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+}
+
+function baselineFileFor(kind, name) {
+  if (kind === 'rule') return path.posix.join('content-defaults', 'rules', `${name}.md`);
+  if (kind === 'skill') return path.posix.join('content-defaults', 'skills', name, 'SKILL.md');
+  return path.posix.join('content-defaults', 'templates', `${name}.md`);
+}
+
 function statusBlockedResult(target, { fileHash, contentStatus, reason }) {
   return {
     ...baseResult(target, fileHash),
@@ -547,14 +888,22 @@ function ruleIndexPaths(repoRoot) {
   return { path: filePath, relativeFile: toPosixPath(path.relative(repoRoot, filePath)) };
 }
 
-function resolveContentFile(repoRoot, kind, name) {
+function resolveContentFile(repoRoot, kind, name, scope) {
   if (!Object.hasOwn(KIND_LABELS, kind)) {
     throw new Error(`内容类型必须是 rule、skill 或 template，收到：${kind ?? '（未指定）'}`);
+  }
+
+  const requestedScope = typeof scope === 'string' && scope.trim() !== '' ? scope.trim() : null;
+  if (requestedScope && !['repo', 'local'].includes(requestedScope)) {
+    throw new Error(`scope 只能是 repo 或 local，收到：${scope}`);
   }
 
   const value = String(name ?? '').trim();
   if (kind === 'rule') {
     if (RULE_NAME_PATTERN.test(value)) {
+      if (requestedScope === 'local') {
+        throw new Error(`仓库规则 ${value} 不属于 local/rules`);
+      }
       const filePath = path.join(repoRoot, 'content', 'rules', `${value}.md`);
       if (!fs.existsSync(filePath)) {
         throw new Error(
@@ -568,6 +917,9 @@ function resolveContentFile(repoRoot, kind, name) {
       throw new Error(
         '规则名称应为“两位编号-小写短横线”（仓库规则）或“小写短横线”（本机规则），例如 04-storage 或 local-notes'
       );
+    }
+    if (requestedScope === 'repo') {
+      throw new Error(`本机规则 ${value} 不属于 content/rules`);
     }
     const filePath = path.join(repoRoot, 'local', 'rules', `${value}.md`);
     if (!fs.existsSync(filePath)) {
@@ -584,7 +936,7 @@ function resolveContentFile(repoRoot, kind, name) {
     if (!fs.existsSync(filePath)) {
       throw new Error(`找不到入口模板文件：content/templates/${value}.md`);
     }
-    return { repoRoot, kind, name: value, filePath };
+    return { repoRoot, kind, name: value, scope: 'repo', tracked: true, filePath };
   }
 
   if (!SKILL_NAME_PATTERN.test(value)) {
@@ -592,13 +944,23 @@ function resolveContentFile(repoRoot, kind, name) {
   }
   const candidates = skillSourceDirs(repoRoot, { includeMissing: true }).map((source) => ({
     scope: source.scope,
+    tracked: source.tracked,
     filePath: path.join(source.dir, value, 'SKILL.md')
   }));
-  const hit = candidates.find((candidate) => fs.existsSync(candidate.filePath));
+  const ordered = [...candidates].sort((a, b) => (a.scope === 'local' ? -1 : 1) - (b.scope === 'local' ? -1 : 1));
+  const scoped = requestedScope ? ordered.filter((candidate) => candidate.scope === requestedScope) : ordered;
+  const hit = scoped.find((candidate) => fs.existsSync(candidate.filePath));
   if (!hit) {
     throw new Error(`找不到技能文件：content/skills/${value}/SKILL.md 或 local/skills/${value}/SKILL.md`);
   }
-  return { repoRoot, kind, name: value, scope: hit.scope, filePath: hit.filePath };
+  return {
+    repoRoot,
+    kind,
+    name: value,
+    scope: hit.scope,
+    tracked: hit.tracked,
+    filePath: hit.filePath
+  };
 }
 
 function lintProposed(repoRoot, target, content) {

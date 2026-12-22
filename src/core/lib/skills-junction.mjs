@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { listSkills } from './skills-index.mjs';
+import { scanSkills } from './skills-index.mjs';
 import { skillSourceDirs } from './skill-sources.mjs';
 
 /**
@@ -23,13 +23,14 @@ export function planSkillJunctions(repoRoot, tools) {
     dir: source.dir
   }));
   const sourceDir = path.join(repoRoot, 'content', 'skills');
-  const allSkills = listSkills(repoRoot, { includeDeprecated: true });
+  const { skills: allSkills, shadowed } = scanSkills(repoRoot, { includeDeprecated: true });
   const skills = allSkills
     .filter((skill) => skill.active)
     .map((skill) => ({
       name: skill.name,
       dir: skill.dir,
-      scope: skill.scope
+      scope: skill.scope,
+      overridesBuiltin: skill.overridesBuiltin === true
     }));
   const deprecated = allSkills
     .filter((skill) => !skill.active)
@@ -42,6 +43,7 @@ export function planSkillJunctions(repoRoot, tools) {
     sourceDirs,
     skills,
     deprecated,
+    shadowed,
     tools: toolPlans,
     summary,
     ok: summary.failed === 0,
@@ -234,7 +236,12 @@ function planTool(tool, skills, deprecated, repoRoot) {
     };
   }
 
-  const removals = stat ? planDeprecatedLinks(tool.skillsDir, deprecated, repoRoot) : [];
+  const removals = stat
+    ? [
+        ...planDeprecatedLinks(tool.skillsDir, deprecated, repoRoot),
+        ...planStaleLinks(tool.skillsDir, skills, deprecated, repoRoot)
+      ]
+    : [];
   if (skills.length === 0 && removals.length === 0) {
     return { ...base, action: 'no-skills', reason: '暂无启用的自建技能' };
   }
@@ -293,6 +300,57 @@ function planDeprecatedLinks(skillsDir, deprecated, repoRoot) {
     .filter(Boolean);
 }
 
+/**
+ * 清理技能目录里指向工作台技能源、但对应技能已删除或不再生效的 junction。
+ * @param {string} skillsDir 目标技能目录
+ * @param {Array<{name: string}>} active 当前启用的技能
+ * @param {Array<{name: string}>} deprecated 已停用技能
+ * @param {string} repoRoot 仓库根目录
+ * @returns {Array<object>} 移除计划
+ */
+function planStaleLinks(skillsDir, active, deprecated, repoRoot) {
+  const known = new Set([...active, ...deprecated].map((skill) => skill.name));
+  let entries;
+  try {
+    entries = fs.readdirSync(skillsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const removals = [];
+  for (const entry of entries) {
+    if (known.has(entry.name)) continue;
+    const linkPath = path.join(skillsDir, entry.name);
+    let stat;
+    try {
+      stat = fs.lstatSync(linkPath);
+    } catch {
+      continue;
+    }
+    if (!stat.isSymbolicLink()) continue;
+    let target;
+    try {
+      target = fs.realpathSync(linkPath);
+    } catch {
+      try {
+        target = fs.readlinkSync(linkPath, { encoding: 'utf8' });
+      } catch {
+        continue;
+      }
+    }
+    if (!isSkillSourceTarget(target, repoRoot)) continue;
+    removals.push({
+      skill: entry.name,
+      path: linkPath,
+      target,
+      currentTarget: target,
+      applyStatus: null,
+      action: 'remove-junction',
+      reason: '技能已删除或不再启用，将移除工作台 junction'
+    });
+  }
+  return removals;
+}
+
 function planLink(skillsDir, skill, repoRoot) {
   const linkPath = path.join(skillsDir, skill.name);
   const base = {
@@ -339,6 +397,16 @@ function planLink(skillsDir, skill, repoRoot) {
 
   if (samePath(currentTarget, skill.dir)) {
     return { ...base, currentTarget, action: 'unchanged', reason: '已指向技能源' };
+  }
+  if (isSkillSourceTarget(currentTarget, repoRoot)) {
+    return {
+      ...base,
+      currentTarget,
+      action: 'replace-junction',
+      reason: skill.scope === 'local'
+        ? '本机版优先于同名内置技能，链接将改指本机技能'
+        : '技能来源已变更，链接将重建'
+    };
   }
   return {
     ...base,

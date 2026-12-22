@@ -46,6 +46,13 @@ function makeRepo(t) {
   const skillDir = path.join(root, 'content', 'skills', 'aiwb');
   fs.mkdirSync(skillDir, { recursive: true });
   fs.writeFileSync(path.join(skillDir, 'SKILL.md'), BUILTIN_SKILL, 'utf8');
+  const summaryDir = path.join(root, 'content', 'skills', 'work-summary');
+  fs.mkdirSync(summaryDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(summaryDir, 'SKILL.md'),
+    ['---', 'name: work-summary', 'description: 梳理工作内容与周报月报时使用。', 'builtin: true', '---', '', '# 工作总结', ''].join('\n'),
+    'utf8'
+  );
 
   return root;
 }

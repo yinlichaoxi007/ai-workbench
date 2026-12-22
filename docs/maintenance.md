@@ -30,9 +30,13 @@ node src/cli/main.mjs content list
 node src/cli/main.mjs content read rule <规则名称>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径>
 node src/cli/main.mjs content save rule <规则名称> --content-file <正文文件路径> --expected-hash <读取时的哈希> --apply
-# 停用/启用（默认预演，--apply 需带读取时的哈希）
-node src/cli/main.mjs content status skill <技能名称> --status deprecated
-node src/cli/main.mjs content status skill <技能名称> --status deprecated --expected-hash <读取时的哈希> --apply
+# 停用/启用本机内容（默认预演，--apply 需带读取时的哈希；内置内容不能停用）
+node src/cli/main.mjs content status skill <本机技能名称> --scope local --status deprecated
+node src/cli/main.mjs content status skill <本机技能名称> --scope local --status deprecated --expected-hash <读取时的哈希> --apply
+# 删除本机内容（默认预演，--apply 需带读取时的哈希；先备份到 state/content-trash/ 并重建构建）
+node src/cli/main.mjs content delete rule <本机规则名称> --scope local --expected-hash <读取时的哈希> --apply
+# 把内置内容重置为 content-defaults/ 默认基准（默认预演；当前内容先备份到 state/content-backups/）
+node src/cli/main.mjs content reset rule <内置规则名称> --scope repo --expected-hash <读取时的哈希> --apply
 node src/cli/main.mjs content new-rule <slug> --title "标题" --build
 node src/cli/main.mjs content new-skill <name> --description "触发场景" --build
 node src/cli/main.mjs gui --open
@@ -78,8 +82,8 @@ node scripts/install-global.mjs --apply
 
 | 来源 | 位置 | 是否进仓库 | 适用 |
 |---|---|---|---|
-| 仓库技能 | `content/skills/<name>/` | 是，随仓库分发 | 其他用户也用得上的通用技能 |
-| 本机技能 | `local/skills/<name>/` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只对本机有意义（院内系统、本机环境） |
+| 仓库技能 | `content/skills/<name>/` | 是，随仓库分发 | 其他用户也用得上的通用技能（内置） |
+| 本机技能 | `local/skills/<name>/` | 否，`local/` 整目录被 `.gitignore` 忽略 | 只对本机有意义（院内系统、本机环境），非内置 |
 
 进仓库要慎重：不确定其他用户是否也用得上时，先放本机，用顺了再用 `content promote` 迁移。
 
@@ -89,8 +93,8 @@ node scripts/install-global.mjs --apply
 4. 两类技能都不要写本机盘符绝对路径；需要本机地址、路径时从机器档案取。仓库技能违反会被 `content lint` 拒绝，本机技能只提醒。
 5. 运行 `content lint`；`build` 会自动扫描两类目录，入口技能索引里会标注「本机专用，不进仓库」，不需要手工登记。
 6. `deploy --apply` 会把两类技能都以 junction 接入各已安装工具的技能目录；目录不存在时创建，已接入时无变化。同名真实目录或指向别处的链接只报告冲突，不覆盖；先处理冲突再继续。技能在两类来源之间迁移后，指向旧位置的链接会被识别为失效并自动重建，指向工作台之外的失效链接仍然报冲突。
-7. 内置技能 `aiwb` 不能删除，也不能取消 `builtin: true`；需要调整时修改文件，再重新 lint、build、deploy。
-8. 同名技能只保留一份：以仓库技能为准，本机同名项被忽略并给出提醒。
+7. `content/` 下的规则、技能与入口模板整体为内置内容，受保护：不能停用、不能删除，可编辑，可用 `content reset` 恢复为 `content-defaults/` 中的默认基准。`aiwb` 与 `work-summary` 是必需的内置技能，不能删除，也不能取消 `builtin: true`；需要调整时修改文件，再重新 lint、build、deploy。
+8. 同名技能以本机版为优先：构建、入口与部署都使用 `local/skills/<name>/`，内置版跳过，并在 `content lint`、`deploy` 预演/执行与 `doctor` 中提醒。需要消除提醒时重命名或删除本机版即可。
 
 ## 本机内容迁移到仓库
 
@@ -99,8 +103,8 @@ node scripts/install-global.mjs --apply
 1. 预演：`aiwb content promote <rule|skill> <名称>` 只读。输出目标位置、规则将占用的编号与 `00-index.md` 登记动作、技能整目录文件数、脱敏命中（类型 + 行号 + 列号）、人工确认清单、将删除的本地副本。
 2. 看脱敏结果。阻断项必须先改 `local/rules` 或 `local/skills` 里的正文，改完重新预演；只提醒项（IP、疑似 UUID）确认无风险后可继续。
 3. 逐项完成“人工确认盲区”，确认全部无涉密后执行：`aiwb content promote <rule|skill> <名称> --apply --confirm-manual`。缺少 `--confirm-manual` 时只返回待确认状态、不写文件，并以退出码 2 提醒。写入还要求脱敏零阻断、目标不存在、内容处于启用状态；写入后自动校验并重建构建，任何一步失败会回滚仓库文件、索引和本地副本。
-4. 迁移成功会删除本地副本：规则删除 `local/rules/<名称>.md`，技能删除 `local/skills/<名称>/`。技能还有部署链接指向旧位置，随后运行 `deploy --dry-run` → `deploy --apply`，失效链接会被识别并重建。
-5. 再运行 `content lint`、`build --check`、`doctor` 确认状态。
+4. 迁移成功会删除本地副本：规则删除 `local/rules/<名称>.md`，技能删除 `local/skills/<名称>/`。技能还有部署链接指向旧位置，随后运行 `deploy --dry-run` → `deploy --apply`，失效链接会被识别并重建。迁移进 `content/` 后内容成为内置内容（不能停用/删除）；如需支持重置，同步更新 `content-defaults/` 基准。
+5. 再运行 `content lint`、`build --check`、`doctor` 确认状态；同名技能以本机版优先，`doctor` 与部署预演会提醒被覆盖的内置技能。`content-defaults/` 保存内置内容的默认基准，供重置回到初始版本，不参与构建与内容列表；确认某次内置改动成为新默认后，手动把对应文件同步进去。
 
 命令目前只提供 CLI；GUI 内容页不开放迁移入口，避免在页面上绕过脱敏审计。
 
@@ -127,24 +131,24 @@ node scripts/install-global.mjs --apply
 
 IP 地址、疑似 UUID/账号 ID 只提醒，不阻断。邮件、手机号、令牌只显示脱敏后的片段。工具**不会自动改写正文**：路径改成机器档案引用、内部系统名和账号泛化、凭据删除，都需要人工判断，避免自动替换把语义改坏。
 
-`builtin: true` 不会在迁移时自动加上；普通规则和技能进入 `content/` 只是随仓库分发，内置保护只属于工作台自身技能。
+`content-defaults/` 保存内置规则、技能与入口模板的默认快照，供 `content reset` 和 GUI“重置为默认”使用。迁移进 `content/` 的内容即成为内置内容；如需支持重置，手动把对应文件同步到 `content-defaults/rules/`、`content-defaults/skills/<名称>/SKILL.md` 或 `content-defaults/templates/`。`content-promote` 不会自动写入默认基准。
 
 ## 编辑现有内容
 
-1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、来源（仓库/本机）、索引和内置标记；`content read <rule|skill> <名称>` 读取正文与文件哈希。规则名称带两位编号时命中 `content/rules`，不带编号时命中 `local/rules`。
+1. 列出可编辑项：`content list` 显示规则与技能的名称、标题、文件、来源（内置/本机）、索引、覆盖关系与内置标记；`content read <rule|skill> <名称> [--scope repo|local]` 读取正文与文件哈希。规则名称带两位编号时命中 `content/rules`，不带编号时命中 `local/rules`；技能默认本机优先，可用 `--scope` 指定。
 2. 修改后用 `content save <rule|skill> <名称> --content-file <路径>` 预演：只按提交正文运行内容校验，不写文件。
 3. 预演通过后，带 `--expected-hash <读取时的哈希>` 与 `--apply` 写入。服务端会复核文件未被其他程序改动，写后再次校验并重建 `dist/`；任一步失败恢复原文件与构建。
-4. 只支持现有规则文件（`content/rules` 与 `local/rules`）和两类来源技能的 `SKILL.md`；不支持删除、改名或编辑机器档案。来源迁移用 `content promote`，编辑接口不直接搬文件。内置技能不能去掉 `builtin: true`。
-5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。
+4. 内置内容（`content/` 下的规则、技能与入口模板）可编辑但不可停用、不可删除；修改后如需回退，用 `content reset <rule|skill|template> <名称> --scope repo` 恢复为 `content-defaults/` 中的默认基准，原内容会先备份到 `state/content-backups/`。本机内容（`local/rules`、`local/skills`）可用 `content delete <rule|skill> <名称> --scope local` 删除，先备份到 `state/content-trash/` 并重建构建。不支持改名或编辑机器档案；来源迁移用 `content promote`。
+5. GUI 内容页提供同一流程：选择文件 → 编辑 → “校验并预演保存” → 勾选确认 → “保存内容”。保存成功后自动重建构建并刷新列表，无需再手工运行 `build`。内置项提供“重置为默认”，本机项提供“删除”，均先预演、勾选确认后写入；内置项的停用与删除按钮置灰，悬停提示原因。
 
 ## 启用与停用内容
 
-- 状态写在文件 frontmatter 的 `status` 字段：`active` 正常生效，`deprecated` 停用；没有该字段视为 `active`。只有 `content status <rule|skill> <名称> --status active|deprecated` 修改状态，`content save` 不负责状态。
+- 状态写在文件 frontmatter 的 `status` 字段：`active` 正常生效，`deprecated` 停用；没有该字段视为 `active`。只有 `content status <rule|skill> <名称> [--scope repo|local] --status active|deprecated` 修改状态，`content save` 不负责状态；内置内容不能停用。
 - 默认只预演，`--apply` 需带 `content read` 返回的完整哈希；文件在读取后变化会拒绝写入。状态与当前一致且索引无需调整时直接返回 `unchanged`。
-- 技能停用后不再进入入口的技能索引，也不再创建 junction；上次部署留下的工作台 junction 会在 `deploy` 预演中列为“将移除”，确认后删除。用户自建目录与指向别处的链接不动。
-- 规则停用会同时从 `00-index.md` 的阅读顺序与文件职责移除，重新启用时按原文件名与标题补回；`00-index.md` 自身不能停用，内置技能 `aiwb` 不能停用，停用状态会写入文件但校验会阻止。
-- 停用不会删除文件，正文与历史保留在仓库，随时可以重新启用；`content list`、`content read` 与 GUI 列表会标出“已停用”。
-- GUI 内容页选中规则或技能后有“停用/启用”按钮：先预演状态变更，勾选确认后写入并重建构建；有未保存的正文修改时先保存或放弃。
+- 只有本机（`local/`）规则与技能可以停用。技能停用后不再进入入口的技能索引，也不再创建 junction；上次部署留下的工作台 junction 会在 `deploy` 预演中列为“将移除”，确认后删除。用户自建目录与指向别处的链接不动。
+- `00-index.md` 自身不能停用，内置规则与内置技能（含 `aiwb`、`work-summary`）不能停用；停用状态写入本机文件后，`content lint` 会阻止。
+- 停用不会删除文件，正文与历史保留，随时可以重新启用；`content list`、`content read` 与 GUI 列表会标出“已停用”。
+- GUI 内容页选中本机规则或技能后有“停用/启用”按钮：先预演状态变更，勾选确认后写入并重建构建；有未保存的正文修改时先保存或放弃。
 
 ## 资料与脚本存放
 
@@ -199,10 +203,10 @@ IP 地址、疑似 UUID/账号 ID 只提醒，不阻断。邮件、手机号、�
 5. 项目页只扫描机器档案“项目父级”下的 git 仓库和项目清单，不接受自定义根目录；点每行“操作”打开弹层，选择挂载方式后预演挂载或取消挂载，勾选确认后才执行。列表支持手动输入或下拉选择每页数量和分页，表格区域单独滚动。列标题与挂载方式选项的悬停说明写明入口被 git 跟踪时的处理：auto 阻止写入，append 写入并进入 git 变更，local 改写 AGENTS.local.md；弹层内随所选方式显示对应说明。GUI 只允许机器档案范围内的项目绝对路径。
 6. 设置页加载当前设置，可改备份保留份数、GUI 端口、环境变量、工具覆盖、版本要求与自定义工具；内置工具和自定义工具都有“版本要求（可选）”输入，留空表示不核对，卡片底部显示当前检测版本与核对结果。页面加载后未修改时“预演修改”与“放弃修改”保持禁用，改动任一字段或卡片后才启用。“预演”显示逐项变更，勾选确认后才写回机器档案；“放弃修改”从机器档案重新加载，丢弃页面改动。页面只提交已知设置键，路径变量未定义、版本要求非法或值越界时预演会标出问题并拒绝写入。
 7. 设置页顶部“添加自定义工具”按钮打开弹层，填写 id、显示名称、配置目录、入口、写入方式、格式、技能目录、frontmatter、版本要求与启用状态后点“加入列表”，会成为未保存卡片；已有工具可继续编辑或标记删除。标记删除后卡片刻线并禁用输入，可点“撤销删除”恢复。新增和修改都要经“预演修改”并确认写入；保存成功后会刷新部署与合并的目标下拉。
-8. 内容页左侧列出规则与技能，选择后加载正文；未选择文件时编辑框、“放弃修改”和“校验并预演保存”禁用。修改后显示“未保存”，点“校验并预演保存”只预演、不写文件；通过后勾选确认才能“保存内容”，保存成功会重建构建并刷新列表。继续编辑或离开页面会清空预演结果与确认状态；“放弃修改”从已加载内容恢复。新建规则/技能弹层先预演文件名、模板和索引登记，勾选确认后创建并重建构建，随后自动打开新文件。
+8. 内容页左侧列出规则与技能，选择后加载正文；未选择文件时编辑框、“放弃修改”“校验并预演保存”以及停用/删除/重置按钮禁用。修改后显示“未保存”，点“校验并预演保存”只预演、不写文件；通过后勾选确认才能“保存内容”，保存成功会重建构建并刷新列表。继续编辑或离开页面会清空预演结果与确认状态；“放弃修改”从已加载内容恢复。内置内容（含入口模板）的停用、删除按钮置灰并悬停提示原因，可编辑并点“重置为默认”（先预演并展示默认基准正文，确认后备份当前内容、写入并重建）；本机内容可点“删除”（先预演并展示备份位置，确认后移动到 `state/content-trash/` 并重建）。新建规则/技能弹层先预演文件名、模板和索引登记，勾选确认后创建并重建构建，随后自动打开新文件。
 9. 历史页并行读取 `log` 与 `status`：上方显示日志目录、文件数、条数与最近部署时间，下面分操作记录、部署与项目记录、待处理漂移三块；可切换每页 20/50/100/200 条。历史页只读，不提供写入、删除或清理日志的按钮；日志损坏行会单独列出，不影响其余记录阅读。
 10. 诊断页读取 `status`、`log` 与 `doctor`，先展示构建哈希、部署状态、入口哈希、路径和日志概况；刷新只读，“生成诊断包”默认禁用，勾选确认后生成 `state/diagnostics/` 下的目录与 zip，并在页面列出包内文件、大小和打包问题。服务端只接受 `zip: true`，拒绝 `apply`/`dryRun`。
-11. GUI 的 `build` 只允许 `--check`；CLI 的 `aiwb gui` 在启动前会自动重建过期或缺失的构建产物，构建失败时保留错误并继续启动 GUI。写入构建产物、编辑任意文件或删除内容仍回到 CLI/文件系统。内容接口只接受现有规则与技能的 `SKILL.md`，拒绝 `contentFile`，保存必须带读取时的哈希。历史接口只接受 `limit`，拒绝 `apply`/`dryRun`。诊断接口只写 `state/diagnostics/`，不读取任意路径。
+11. GUI 的 `build` 只允许 `--check`；CLI 的 `aiwb gui` 在启动前会自动重建过期或缺失的构建产物，构建失败时保留错误并继续启动 GUI。写入构建产物、改名或编辑任意其他文件仍回到 CLI/文件系统。内容接口只允许现有规则与技能的 `SKILL.md`、本机内容删除与内置内容重置，拒绝 `contentFile`，保存/停用/删除/重置必须带读取时的哈希；删除与重置会先备份再重建。历史接口只接受 `limit`，拒绝 `apply`/`dryRun`。诊断接口只写 `state/diagnostics/`，不读取任意路径。
 12. 服务空闲 30 分钟自动退出；也可以回到启动它的终端按 `Ctrl+C`。关闭后重新启动会产生新 token。
 13. 备份页在没有备份时显示空态，“清理旧备份”同时保持禁用；“立即备份”随时可生成新备份；“清理旧备份”在有备份时先显示将删除项与保留份数，勾选确认后才删除；恢复前会再备份当前入口，规则与 `backup restore` 相同。
 

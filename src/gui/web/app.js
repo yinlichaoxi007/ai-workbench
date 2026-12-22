@@ -22,6 +22,8 @@ let contentValidation = null;
 let contentNewKind = 'rule';
 let pendingContentCreate = null;
 let pendingContentToggle = null;
+let pendingContentDelete = null;
+let pendingContentReset = null;
 let contentReadToken = 0;
 const customRemoved = new Set();
 const CUSTOM_TOOL_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -380,13 +382,13 @@ async function locate(target) {
   if (target.page === 'content') {
     if (!contentState) await loadContentPage();
     if (target.content) {
-      const { kind, name } = target.content;
+      const { kind, name, scope } = target.content;
       const exists = [...(contentState.rules ?? []), ...(contentState.skills ?? [])].some((item) =>
-        contentItemMatches(item, kind, name)
+        contentItemMatches(item, kind, name, scope)
       );
       if (!exists) throw new Error(`未找到内容文件：${kind}/${name}`);
       const same =
-        contentSelection && contentItemMatches(contentSelection, kind, name);
+        contentSelection && contentItemMatches(contentSelection, kind, name, scope);
       if (
         !same &&
         isContentDirty() &&
@@ -394,7 +396,7 @@ async function locate(target) {
       ) {
         return;
       }
-      if (!same) await selectContentFile(kind, name);
+      if (!same) await selectContentFile(kind, name, scope);
     }
     if (target.lint) await runContentLint();
   }
@@ -1982,6 +1984,9 @@ const HISTORY_ACTION_LABELS = {
   'settings-set': '修改设置',
   'settings-unset': '删除设置',
   'content-save': '保存内容',
+  'content-status': '修改内容状态',
+  'content-delete': '删除本机内容',
+  'content-reset': '重置内置内容',
   'content-create': '新建内容',
   'content-promote': '迁移到仓库'
 };
@@ -3116,8 +3121,10 @@ function markSettingsDirty() {
   if (!settingsDirty) setSettingsDirty(true);
 }
 
-function contentItemMatches(item, kind, name) {
-  return item.kind === kind && item.name === name;
+function contentItemMatches(item, kind, name, scope) {
+  if (item.kind !== kind || item.name !== name) return false;
+  if (!scope) return true;
+  return (item.scope ?? 'repo') === scope;
 }
 
 function isContentDirty() {
@@ -3152,18 +3159,21 @@ function renderContentList() {
 
 function contentItemHtml(item) {
   const active =
-    contentSelection && contentItemMatches(contentSelection, item.kind, item.name);
+    contentSelection &&
+    contentItemMatches(contentSelection, item.kind, item.name, item.scope ?? 'repo');
   const marks = [];
-  if (item.kind === 'template') marks.push('<span class="content-mark">入口</span>');
   if (item.scope === 'local') marks.push('<span class="content-mark">本机，不进仓库</span>');
-  if (item.isIndex) marks.push('<span class="content-mark">索引</span>');
   if (item.builtin) marks.push('<span class="content-mark">内置</span>');
+  if (item.overridesBuiltin) marks.push('<span class="content-mark">覆盖同名内置</span>');
+  if (item.shadowedByLocal) marks.push('<span class="content-mark warn">被本机同名技能覆盖</span>');
   if (item.indexed === false) marks.push('<span class="content-mark warn">未登记</span>');
   if (item.status === 'deprecated') marks.push('<span class="content-mark warn">已停用</span>');
 
   return `<button type="button" class="content-item${active ? ' active' : ''}" data-content-kind="${esc(
     item.kind
-  )}" data-content-name="${esc(item.name)}" title="${esc(item.file)}">
+  )}" data-content-name="${esc(item.name)}" data-content-scope="${esc(
+    item.scope ?? 'repo'
+  )}" title="${esc(item.file)}">
     <span class="content-item-name">${esc(item.name)}</span>
     ${
       marks.length > 0
@@ -3187,18 +3197,24 @@ function paintContentEditor() {
     $('#content-save-box').hidden = true;
     $('#content-confirm').checked = false;
     $('#content-save').disabled = true;
-    $('#content-toggle').disabled = true;
-    $('#content-toggle').textContent = '停用';
+    setContentActionButton('toggle', false, '先选择规则或技能', '停用');
+    setContentActionButton('delete', false, '先选择本机规则或技能', '删除');
+    setContentActionButton('reset', false, '先选择内置规则、技能或入口模板', '重置为默认');
     resetContentToggle();
+    resetContentDelete();
+    resetContentReset();
     return;
   }
 
+  const kindLabel = { rule: '规则', skill: '技能', template: '入口模板' }[contentSelection.kind] ?? '内容';
+  const isBuiltin = Boolean(contentSelection.builtin);
+  const isLocal = contentSelection.scope === 'local';
   const meta = [contentSelection.file, `哈希 ${hashShort(contentSelection.fileHash)}`];
   if (contentSelection.kind === 'template') meta.push('入口模板 · 保存后需到部署页执行部署');
   else meta.push(contentSelection.status === 'deprecated' ? '已停用' : '启用中');
-  if (contentSelection.scope === 'local') meta.push('本机内容，不进仓库');
-  if (contentSelection.isIndex) meta.push('规则索引');
-  if (contentSelection.builtin) meta.push('内置技能');
+  if (isLocal) meta.push('本机内容，不进仓库');
+  if (isBuiltin) meta.push(`内置${kindLabel}，可编辑、可重置为默认`);
+  if (contentSelection.overridesBuiltin) meta.push('本机版覆盖同名内置技能，部署时跳过内置版');
   $('#content-editor-title').textContent = `${
     contentSelection.title || contentSelection.name
   }（${contentSelection.name}）`;
@@ -3210,13 +3226,44 @@ function paintContentEditor() {
   $('#content-validate').disabled = !dirty;
   $('#content-revert').disabled = !dirty;
 
-  const canToggle = contentSelection.kind !== 'template' && !contentSelection.isIndex;
-  $('#content-toggle').disabled = !canToggle;
-  $('#content-toggle').textContent =
-    contentSelection.status === 'deprecated' ? '启用' : '停用';
+  let toggleReason = '';
+  if (contentSelection.kind === 'template') toggleReason = '入口模板不支持停用';
+  else if (contentSelection.isIndex) toggleReason = '规则索引由系统维护，不能停用';
+  else if (isBuiltin) toggleReason = `内置${kindLabel}受保护，不能停用；如需恢复默认请用“重置为默认”`;
+  const canToggle = !toggleReason;
+  setContentActionButton(
+    'toggle',
+    canToggle,
+    canToggle ? (contentSelection.status === 'deprecated' ? '重新启用这条本机内容' : '停用后不再进入入口与部署') : toggleReason,
+    contentSelection.status === 'deprecated' ? '启用' : '停用'
+  );
   if (!canToggle) resetContentToggle();
 
+  const deleteReason = isLocal
+    ? '删除本机文件（会先备份到 state/content-trash，随后重建构建）'
+    : contentSelection.kind === 'template'
+      ? '入口模板不能删除'
+      : `内置${kindLabel}受保护，不能删除；可编辑或重置为默认`;
+  setContentActionButton('delete', isLocal, deleteReason, '删除');
+  if (!isLocal) resetContentDelete();
+
+  const resetReason = isBuiltin
+    ? '恢复为 content-defaults 中的默认基准（会先备份当前内容，随后重建构建）'
+    : '仅内置内容可重置为默认；本机内容可直接编辑或删除';
+  setContentActionButton('reset', isBuiltin, resetReason, '重置为默认');
+  if (!isBuiltin) resetContentReset();
+
   syncContentSave();
+}
+
+function setContentActionButton(action, enabled, reason, label) {
+  const button = $(`#content-${action}`);
+  const wrap = $(`#content-${action}-wrap`);
+  button.disabled = !enabled;
+  button.textContent = label;
+  button.title = reason;
+  button.setAttribute('aria-label', label);
+  if (wrap) wrap.title = reason;
 }
 
 function resetContentToggle() {
@@ -3224,6 +3271,37 @@ function resetContentToggle() {
   $('#content-toggle-box').hidden = true;
   $('#content-toggle-confirm').checked = false;
   $('#content-toggle-apply').disabled = true;
+}
+
+function resetContentDelete() {
+  pendingContentDelete = null;
+  $('#content-delete-box').hidden = true;
+  $('#content-delete-confirm').checked = false;
+  $('#content-delete-apply').disabled = true;
+}
+
+function resetContentReset() {
+  pendingContentReset = null;
+  $('#content-reset-box').hidden = true;
+  $('#content-reset-confirm').checked = false;
+  $('#content-reset-apply').disabled = true;
+}
+
+function contentActionIssueHtml(result, title) {
+  const labels = { preview: `${title}预演通过，确认后写入`, unchanged: '内容无变化', blocked: `未${title}`, applied: `已${title}` };
+  const tone =
+    result.status === 'preview' || result.status === 'applied' || result.status === 'unchanged'
+      ? 'ok'
+      : 'bad';
+  const blocks = [`<p class="notice ${tone}">${esc(result.reason || labels[result.status] || result.status)}</p>`];
+  if (result.baselineFile) blocks.push(`<p class="hint">默认基准：<code>${esc(result.baselineFile)}</code></p>`);
+  if (result.backupPath) blocks.push(`<p class="hint">备份位置：<code>${esc(result.backupPath)}</code></p>`);
+  blocks.push(contentIssueList(result.lint?.errors, '错误'));
+  blocks.push(contentIssueList(result.lint?.warnings, '提醒'));
+  if (result.build?.contentHash) {
+    blocks.push(`<p class="hint">构建：<code>${esc(hashShort(result.build.contentHash))}</code></p>`);
+  }
+  return blocks.filter(Boolean).join('');
 }
 
 function invalidateContentApply() {
@@ -3259,7 +3337,7 @@ function contentLocateForFile(file) {
   return item
     ? {
         page: 'content',
-        content: { kind: item.kind, name: item.name },
+        content: { kind: item.kind, name: item.name, scope: item.scope ?? 'repo' },
         anchor: '#content-editor'
       }
     : null;
@@ -3317,15 +3395,19 @@ async function previewContentToggle() {
   const next = contentSelection.status === 'deprecated' ? 'active' : 'deprecated';
   const result = await api('content', {
     positionals: ['status', contentSelection.kind, contentSelection.name],
+    scope: contentSelection.scope,
     status: next,
     expectedFileHash: contentSelection.fileHash
   });
   $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
 
   if (result.canApply) {
+    resetContentDelete();
+    resetContentReset();
     pendingContentToggle = {
       kind: contentSelection.kind,
       name: contentSelection.name,
+      scope: contentSelection.scope,
       status: next,
       expectedFileHash: contentSelection.fileHash
     };
@@ -3347,6 +3429,7 @@ async function applyContentToggle() {
     'content',
     {
       positionals: ['status', pendingContentToggle.kind, pendingContentToggle.name],
+      scope: pendingContentToggle.scope,
       status: pendingContentToggle.status,
       expectedFileHash: pendingContentToggle.expectedFileHash,
       apply: true
@@ -3356,6 +3439,122 @@ async function applyContentToggle() {
   $('#content-editor-result').innerHTML = contentStatusResultHtml(result);
   resetContentToggle();
   await loadContentPage();
+}
+
+async function previewContentDelete() {
+  clearError();
+  if (!contentSelection) throw new Error('请先选择本机规则或技能');
+  if (contentSelection.scope !== 'local') throw new Error('内置内容不能删除；可编辑或重置为默认');
+  if (isContentDirty()) throw new Error('当前修改尚未保存；先保存或放弃修改，再删除');
+  const result = await api('content', {
+    positionals: ['delete', contentSelection.kind, contentSelection.name],
+    scope: contentSelection.scope,
+    expectedFileHash: contentSelection.fileHash
+  });
+  $('#content-editor-result').innerHTML = contentActionIssueHtml(result, '删除');
+  if (result.canApply) {
+    resetContentToggle();
+    resetContentReset();
+    pendingContentDelete = {
+      kind: contentSelection.kind,
+      name: contentSelection.name,
+      scope: contentSelection.scope,
+      expectedFileHash: contentSelection.fileHash
+    };
+    $('#content-delete-target').textContent = `将删除本机文件 ${result.file}${
+      result.backupPath ? `，原文件备份到 ${result.backupPath}` : ''
+    }；写入后重建构建。`;
+    $('#content-delete-confirm').checked = false;
+    $('#content-delete-apply').disabled = true;
+    $('#content-delete-box').hidden = false;
+  } else {
+    resetContentDelete();
+  }
+}
+
+async function applyContentDelete() {
+  if (!pendingContentDelete) throw new Error('请先预演删除');
+  const result = await api(
+    'content',
+    {
+      positionals: ['delete', pendingContentDelete.kind, pendingContentDelete.name],
+      scope: pendingContentDelete.scope,
+      expectedFileHash: pendingContentDelete.expectedFileHash,
+      apply: true
+    },
+    true
+  );
+  if (result.status !== 'applied') throw new Error(result.reason || '内容未删除');
+  const list = await api('content', { positionals: ['list'] });
+  contentState = list;
+  contentSelection = null;
+  contentSaved = '';
+  contentValidation = null;
+  renderContentList();
+  paintContentEditor();
+  $('#content-editor-result').innerHTML = contentActionIssueHtml(result, '删除');
+  $('#content-status').innerHTML = '<p class="notice ok">内容列表已刷新。</p>';
+}
+
+async function previewContentReset() {
+  clearError();
+  if (!contentSelection) throw new Error('请先选择内置内容');
+  if (!contentSelection.builtin) throw new Error('仅内置内容可重置为默认');
+  if (isContentDirty()) throw new Error('当前修改尚未保存；先保存或放弃修改，再重置');
+  const result = await api('content', {
+    positionals: ['reset', contentSelection.kind, contentSelection.name],
+    scope: contentSelection.scope,
+    expectedFileHash: contentSelection.fileHash
+  });
+  const blocks = [contentActionIssueHtml(result, '重置')];
+  if (result.status === 'preview' && typeof result.baselineContent === 'string') {
+    blocks.push(
+      `<details class="hint-box" open><summary>默认基准正文</summary><pre class="content-preview">${esc(
+        result.baselineContent
+      )}</pre></details>`
+    );
+  }
+  $('#content-editor-result').innerHTML = blocks.join('');
+  if (result.canApply) {
+    resetContentToggle();
+    resetContentDelete();
+    pendingContentReset = {
+      kind: contentSelection.kind,
+      name: contentSelection.name,
+      scope: contentSelection.scope,
+      expectedFileHash: contentSelection.fileHash
+    };
+    $('#content-reset-target').textContent = `将把 ${result.file} 恢复为默认基准${
+      result.backupPath ? `，当前内容备份到 ${result.backupPath}` : ''
+    }；写入后重建构建。`;
+    $('#content-reset-confirm').checked = false;
+    $('#content-reset-apply').disabled = true;
+    $('#content-reset-box').hidden = false;
+  } else {
+    resetContentReset();
+  }
+}
+
+async function applyContentReset() {
+  if (!pendingContentReset) throw new Error('请先预演重置');
+  const result = await api(
+    'content',
+    {
+      positionals: ['reset', pendingContentReset.kind, pendingContentReset.name],
+      scope: pendingContentReset.scope,
+      expectedFileHash: pendingContentReset.expectedFileHash,
+      apply: true
+    },
+    true
+  );
+  if (result.status !== 'applied') throw new Error(result.reason || '内容未重置');
+  resetContentReset();
+  await refreshContentAfterWrite(
+    pendingContentReset.kind,
+    pendingContentReset.name,
+    pendingContentReset.scope,
+    contentActionIssueHtml(result, '重置')
+  );
 }
 
 async function loadContentPage() {
@@ -3372,9 +3571,11 @@ async function loadContentPage() {
       ...(result.templates ?? []),
       ...result.rules,
       ...result.skills
-    ].some((item) => contentItemMatches(item, contentSelection.kind, contentSelection.name));
+    ].some((item) =>
+      contentItemMatches(item, contentSelection.kind, contentSelection.name, contentSelection.scope)
+    );
     if (exists) {
-      await selectContentFile(contentSelection.kind, contentSelection.name);
+      await selectContentFile(contentSelection.kind, contentSelection.name, contentSelection.scope);
       return;
     }
   }
@@ -3387,16 +3588,23 @@ async function loadContentPage() {
   renderContentList();
 }
 
-async function selectContentFile(kind, name) {
+async function selectContentFile(kind, name, scope) {
   const token = ++contentReadToken;
-  const result = await api('content', { positionals: ['read', kind, name] });
+  const result = await api('content', {
+    positionals: ['read', kind, name],
+    ...(scope ? { scope } : {})
+  });
   if (token !== contentReadToken) return;
 
   contentSelection = result;
   contentSaved = result.content;
   contentValidation = null;
   pendingContentToggle = null;
+  pendingContentDelete = null;
+  pendingContentReset = null;
   $('#content-toggle-box').hidden = true;
+  $('#content-delete-box').hidden = true;
+  $('#content-reset-box').hidden = true;
   $('#content-editor').value = result.content;
   $('#content-confirm').checked = false;
   $('#content-save-box').hidden = true;
@@ -3412,9 +3620,10 @@ async function handleContentList(event) {
 
   const kind = button.dataset.contentKind;
   const name = button.dataset.contentName;
+  const scope = button.dataset.contentScope;
   if (
     contentSelection &&
-    contentItemMatches(contentSelection, kind, name) &&
+    contentItemMatches(contentSelection, kind, name, scope) &&
     !isContentDirty()
   ) {
     return;
@@ -3425,7 +3634,7 @@ async function handleContentList(event) {
   ) {
     return;
   }
-  await selectContentFile(kind, name);
+  await selectContentFile(kind, name, scope);
 }
 
 async function refreshContentPage() {
@@ -3443,6 +3652,7 @@ async function validateContentSave() {
   const content = $('#content-editor').value;
   const result = await api('content', {
     positionals: ['save', contentSelection.kind, contentSelection.name],
+    scope: contentSelection.scope,
     content,
     expectedFileHash: contentSelection.fileHash
   });
@@ -3451,6 +3661,7 @@ async function validateContentSave() {
   contentValidation = {
     content,
     fileHash: contentSelection.fileHash,
+    scope: contentSelection.scope,
     result
   };
   $('#content-editor-result').innerHTML = contentSaveValidationHtml(result);
@@ -3464,11 +3675,12 @@ async function applyContentSave() {
     throw new Error('内容在预演后已修改，请重新校验');
   }
 
-  const { kind, name } = contentSelection;
+  const { kind, name, scope } = contentSelection;
   const result = await api(
     'content',
     {
       positionals: ['save', kind, name],
+      scope,
       content,
       expectedFileHash: contentValidation.fileHash,
       apply: true
@@ -3477,7 +3689,7 @@ async function applyContentSave() {
   );
   if (result.status !== 'applied') throw new Error(result.reason || '内容未写入');
   invalidateContentApply();
-  await refreshContentAfterWrite(kind, name, renderContentSaveApplied(result));
+  await refreshContentAfterWrite(kind, name, scope, renderContentSaveApplied(result));
 }
 
 function renderContentSaveApplied(result) {
@@ -3500,11 +3712,11 @@ function renderContentSaveApplied(result) {
   return blocks.filter(Boolean).join('');
 }
 
-async function refreshContentAfterWrite(kind, name, message) {
+async function refreshContentAfterWrite(kind, name, scope, message) {
   const list = await api('content', { positionals: ['list'] });
   contentState = list;
   renderContentList();
-  await selectContentFile(kind, name);
+  await selectContentFile(kind, name, scope);
   $('#content-editor-result').innerHTML = message;
   $('#content-status').innerHTML = '<p class="notice ok">内容列表已刷新。</p>';
   paintContentEditor();
@@ -3652,7 +3864,7 @@ async function refreshContentAfterCreate(kind, name, result) {
   const list = await api('content', { positionals: ['list'] });
   contentState = list;
   renderContentList();
-  await selectContentFile(kind, name);
+  await selectContentFile(kind, name, result.scope);
   const blocks = [
     `<p class="notice ok">已创建 ${esc(result.file)}${
       result.build ? '并重建构建' : ''
@@ -3962,6 +4174,9 @@ function bindEvents() {
   });
   $('#content-editor').addEventListener('input', () => {
     invalidateContentApply();
+    resetContentDelete();
+    resetContentReset();
+    resetContentToggle();
     $('#content-editor-result').innerHTML = '';
     paintContentEditor();
   });
@@ -3994,6 +4209,44 @@ function bindEvents() {
       .catch((error) => {
         showError(error);
         resetContentToggle();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-delete').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, previewContentDelete)
+      .catch((error) => {
+        showError(error);
+        resetContentDelete();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-delete-confirm').addEventListener('change', () => {
+    $('#content-delete-apply').disabled = !$('#content-delete-confirm').checked;
+  });
+  $('#content-delete-apply').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, applyContentDelete)
+      .catch((error) => {
+        showError(error);
+        resetContentDelete();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-reset').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, previewContentReset)
+      .catch((error) => {
+        showError(error);
+        resetContentReset();
+      })
+      .finally(paintContentEditor);
+  });
+  $('#content-reset-confirm').addEventListener('change', () => {
+    $('#content-reset-apply').disabled = !$('#content-reset-confirm').checked;
+  });
+  $('#content-reset-apply').addEventListener('click', (event) => {
+    withBusy(event.currentTarget, applyContentReset)
+      .catch((error) => {
+        showError(error);
+        resetContentReset();
       })
       .finally(paintContentEditor);
   });

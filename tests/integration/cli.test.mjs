@@ -41,8 +41,10 @@ function makeSandbox(t) {
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(path.join(home, '.qoder-cn'), { recursive: true });
   fs.mkdirSync(projectsRoot, { recursive: true });
-  for (const dir of ['src', 'content', 'adapters']) {
-    fs.cpSync(path.join(repoRoot, dir), path.join(repo, dir), { recursive: true });
+  for (const dir of ['src', 'content', 'content-defaults', 'adapters']) {
+    if (fs.existsSync(path.join(repoRoot, dir))) {
+      fs.cpSync(path.join(repoRoot, dir), path.join(repo, dir), { recursive: true });
+    }
   }
   fs.copyFileSync(path.join(repoRoot, 'VERSION'), path.join(repo, 'VERSION'));
 
@@ -1693,21 +1695,30 @@ test('content promote 脱敏命中时预演阻止且不写入', machineSkip, (t)
   );
 });
 
-test('content status 停用技能后入口不再列出，可重新启用', machineSkip, (t) => {
+test('content status 停用本机技能后入口不再列出，可重新启用', machineSkip, (t) => {
   const sandbox = makeSandbox(t);
+  const localSkillDir = path.join(sandbox.repo, 'local', 'skills', 'local-demo');
+  fs.mkdirSync(localSkillDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(localSkillDir, 'SKILL.md'),
+    ['---', 'name: local-demo', 'description: 本机演示技能，用于测试停用与恢复。', '---', '', '# 本机演示', ''].join('\n'),
+    'utf8'
+  );
   assert.equal(runSandboxCli(sandbox, ['build', '--json']).status, 0);
 
   const read = JSON.parse(
-    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'local-demo', '--scope', 'local', '--json']).stdout
   );
   const entryPath = path.join(sandbox.repo, 'dist', 'ENTRY.md');
-  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /local-demo/);
 
   const preview = runSandboxCli(sandbox, [
     'content',
     'status',
     'skill',
-    'work-summary',
+    'local-demo',
+    '--scope',
+    'local',
     '--status',
     'deprecated',
     '--expected-hash',
@@ -1718,13 +1729,15 @@ test('content status 停用技能后入口不再列出，可重新启用', machi
   const previewed = JSON.parse(preview.stdout);
   assert.equal(previewed.status, 'preview');
   assert.equal(previewed.canApply, true);
-  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /local-demo/);
 
   const applied = runSandboxCli(sandbox, [
     'content',
     'status',
     'skill',
-    'work-summary',
+    'local-demo',
+    '--scope',
+    'local',
     '--status',
     'deprecated',
     '--expected-hash',
@@ -1736,10 +1749,10 @@ test('content status 停用技能后入口不再列出，可重新启用', machi
   const result = JSON.parse(applied.stdout);
   assert.equal(result.status, 'applied');
   assert.equal(result.build.rebuilt, true);
-  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('work-summary'), false);
+  assert.equal(fs.readFileSync(entryPath, 'utf8').includes('local-demo'), false);
 
   const listed = JSON.parse(runSandboxCli(sandbox, ['content', 'list', '--json']).stdout);
-  const skill = listed.skills.find((item) => item.name === 'work-summary');
+  const skill = listed.skills.find((item) => item.name === 'local-demo');
   assert.equal(skill.status, 'deprecated');
   assert.equal(skill.active, false);
 
@@ -1748,14 +1761,16 @@ test('content status 停用技能后入口不再列出，可重新启用', machi
   assert.equal(JSON.parse(lint.stdout).ok, true);
 
   const current = JSON.parse(
-    runSandboxCli(sandbox, ['content', 'read', 'skill', 'work-summary', '--json']).stdout
+    runSandboxCli(sandbox, ['content', 'read', 'skill', 'local-demo', '--scope', 'local', '--json']).stdout
   );
   assert.equal(current.status, 'deprecated');
   const enabled = runSandboxCli(sandbox, [
     'content',
     'status',
     'skill',
-    'work-summary',
+    'local-demo',
+    '--scope',
+    'local',
     '--status',
     'active',
     '--expected-hash',
@@ -1765,7 +1780,126 @@ test('content status 停用技能后入口不再列出，可重新启用', machi
   ]);
   assert.equal(enabled.status, 0, enabled.stderr);
   assert.equal(JSON.parse(enabled.stdout).status, 'applied');
-  assert.match(fs.readFileSync(entryPath, 'utf8'), /work-summary/);
+  assert.match(fs.readFileSync(entryPath, 'utf8'), /local-demo/);
+});
+
+test('content delete 删除本机内容并备份，content reset 恢复内置默认基准', machineSkip, (t) => {
+  const sandbox = makeSandbox(t);
+  const localRuleDir = path.join(sandbox.repo, 'local', 'rules');
+  fs.mkdirSync(localRuleDir, { recursive: true });
+  const localRule = path.join(localRuleDir, 'local-temp.md');
+  fs.writeFileSync(localRule, '# 本机临时\n\n- 待删除。\n', 'utf8');
+
+  const readLocal = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', 'local-temp', '--scope', 'local', '--json']).stdout
+  );
+  assert.equal(readLocal.scope, 'local');
+
+  const deletePreview = runSandboxCli(sandbox, [
+    'content',
+    'delete',
+    'rule',
+    'local-temp',
+    '--scope',
+    'local',
+    '--expected-hash',
+    readLocal.fileHash,
+    '--json'
+  ]);
+  assert.equal(deletePreview.status, 0, deletePreview.stderr);
+  const deletePlanned = JSON.parse(deletePreview.stdout);
+  assert.equal(deletePlanned.status, 'preview');
+  assert.equal(deletePlanned.canApply, true);
+  assert.equal(fs.existsSync(localRule), true);
+
+  const deleteApplied = runSandboxCli(sandbox, [
+    'content',
+    'delete',
+    'rule',
+    'local-temp',
+    '--scope',
+    'local',
+    '--expected-hash',
+    readLocal.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(deleteApplied.status, 0, deleteApplied.stderr);
+  const deleted = JSON.parse(deleteApplied.stdout);
+  assert.equal(deleted.status, 'applied');
+  assert.equal(deleted.build.rebuilt, true);
+  assert.equal(fs.existsSync(localRule), false);
+  assert.equal(fs.existsSync(path.join(sandbox.repo, deleted.backupPath)), true);
+
+  const builtinDelete = runSandboxCli(sandbox, [
+    'content',
+    'delete',
+    'rule',
+    '01-communication',
+    '--scope',
+    'repo',
+    '--apply',
+    '--json'
+  ]);
+  assert.notEqual(builtinDelete.status, 0);
+
+  const ruleFile = path.join(sandbox.repo, 'content', 'rules', '01-communication.md');
+  fs.appendFileSync(ruleFile, '\n- 临时改动。\n', 'utf8');
+  const readRepo = JSON.parse(
+    runSandboxCli(sandbox, ['content', 'read', 'rule', '01-communication', '--scope', 'repo', '--json']).stdout
+  );
+  const resetPreview = runSandboxCli(sandbox, [
+    'content',
+    'reset',
+    'rule',
+    '01-communication',
+    '--scope',
+    'repo',
+    '--expected-hash',
+    readRepo.fileHash,
+    '--json'
+  ]);
+  assert.equal(resetPreview.status, 0, resetPreview.stderr);
+  const resetPlanned = JSON.parse(resetPreview.stdout);
+  assert.equal(resetPlanned.status, 'preview');
+  assert.equal(resetPlanned.canApply, true);
+  assert.equal(
+    resetPlanned.baselineContent,
+    fs.readFileSync(path.join(sandbox.repo, 'content-defaults', 'rules', '01-communication.md'), 'utf8')
+  );
+
+  const resetApplied = runSandboxCli(sandbox, [
+    'content',
+    'reset',
+    'rule',
+    '01-communication',
+    '--scope',
+    'repo',
+    '--expected-hash',
+    readRepo.fileHash,
+    '--apply',
+    '--json'
+  ]);
+  assert.equal(resetApplied.status, 0, resetApplied.stderr);
+  const reset = JSON.parse(resetApplied.stdout);
+  assert.equal(reset.status, 'applied');
+  assert.equal(reset.build.rebuilt, true);
+  assert.equal(
+    fs.readFileSync(ruleFile, 'utf8'),
+    fs.readFileSync(path.join(sandbox.repo, 'content-defaults', 'rules', '01-communication.md'), 'utf8')
+  );
+  assert.equal(fs.existsSync(path.join(sandbox.repo, reset.backupPath)), true);
+
+  const localReset = runSandboxCli(sandbox, [
+    'content',
+    'reset',
+    'rule',
+    'local-temp',
+    '--scope',
+    'local',
+    '--json'
+  ]);
+  assert.notEqual(localReset.status, 0);
 });
 
 test('status 与 doctor --parity 可读取', machineSkip, () => {

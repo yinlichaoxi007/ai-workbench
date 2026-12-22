@@ -33,13 +33,26 @@ const BUILTIN_SKILL = [
   '# AI 工作台',
   ''
 ].join('\n');
+const WORK_SUMMARY_SKILL = [
+  '---',
+  'name: work-summary',
+  'description: 梳理工作内容、周报月报和阶段总结时使用。',
+  'builtin: true',
+  '---',
+  '',
+  '# 工作总结',
+  ''
+].join('\n');
 
 function makeRepo(t, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aiwb-content-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
   const rules = options.rules ?? { '01-test.md': VALID_RULE };
-  const skills = options.skills ?? { aiwb: BUILTIN_SKILL };
+  const skills = options.skills ?? {
+    aiwb: BUILTIN_SKILL,
+    'work-summary': WORK_SUMMARY_SKILL
+  };
   const index = options.index ?? VALID_INDEX;
 
   const templatesDir = path.join(root, 'content', 'templates');
@@ -80,8 +93,9 @@ test('合法入口模板、规则与内置技能通过校验', (t) => {
   assert.equal(result.templates.length, 1);
   assert.equal(result.templates[0].name, 'entry-essentials');
   assert.equal(result.rules.length, 1);
-  assert.equal(result.skills.length, 1);
-  assert.equal(result.skills[0].builtin, true);
+  assert.equal(result.skills.length, 2);
+  assert.equal(result.skills.find((skill) => skill.name === 'aiwb').builtin, true);
+  assert.equal(result.skills.find((skill) => skill.name === 'work-summary').builtin, true);
 });
 
 test('入口模板占位符非法、缺少必须遵守小节或为空时报错', (t) => {
@@ -146,7 +160,10 @@ test('缺少内置技能或未标记 builtin 时报错', (t) => {
   assert.equal(missingResult.errors.some((error) => error.message.includes('缺少内置技能')), true);
 
   const unprotected = makeRepo(t, {
-    skills: { aiwb: BUILTIN_SKILL.replace('builtin: true', 'builtin: false') }
+    skills: {
+      aiwb: BUILTIN_SKILL.replace('builtin: true', 'builtin: false'),
+      'work-summary': WORK_SUMMARY_SKILL
+    }
   });
   const unprotectedResult = lintContent(unprotected);
   assert.equal(unprotectedResult.ok, false);
@@ -157,12 +174,17 @@ test('缺少内置技能或未标记 builtin 时报错', (t) => {
 });
 
 test('技能缺少 SKILL.md、name 不一致或描述为空时报错', (t) => {
-  const noFile = makeRepo(t, { skills: { aiwb: null } });
+  const noFile = makeRepo(t, {
+    skills: { aiwb: null, 'work-summary': WORK_SUMMARY_SKILL }
+  });
   const noFileResult = lintContent(noFile);
   assert.equal(noFileResult.errors.some((error) => error.message.includes('缺少 SKILL.md')), true);
 
   const wrongName = makeRepo(t, {
-    skills: { aiwb: BUILTIN_SKILL.replace('name: aiwb', 'name: other') }
+    skills: {
+      aiwb: BUILTIN_SKILL.replace('name: aiwb', 'name: other'),
+      'work-summary': WORK_SUMMARY_SKILL
+    }
   });
   const wrongNameResult = lintContent(wrongName);
   assert.equal(
@@ -171,7 +193,10 @@ test('技能缺少 SKILL.md、name 不一致或描述为空时报错', (t) => {
   );
 
   const noDescription = makeRepo(t, {
-    skills: { aiwb: BUILTIN_SKILL.replace(/description: .+/, 'description: ') }
+    skills: {
+      aiwb: BUILTIN_SKILL.replace(/description: .+/, 'description: '),
+      'work-summary': WORK_SUMMARY_SKILL
+    }
   });
   const noDescriptionResult = lintContent(noDescription);
   assert.equal(

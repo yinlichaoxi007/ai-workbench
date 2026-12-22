@@ -135,7 +135,7 @@ export function createSkill(repoRoot, params = {}) {
   }
 
   const title = singleLine(params.title) || name;
-  const content = skillTemplate(name, title, description);
+  const content = skillTemplate(name, title, description, scope === 'repo');
   const dryRun = params.dryRun === true;
 
   if (!dryRun) {
@@ -185,11 +185,12 @@ function ruleTemplate(title) {
   ].join('\n');
 }
 
-function skillTemplate(name, title, description) {
+function skillTemplate(name, title, description, builtin = false) {
   return [
     '---',
     `name: ${name}`,
     `description: ${description}`,
+    ...(builtin ? ['builtin: true'] : []),
     '---',
     '',
     `# ${title}`,
